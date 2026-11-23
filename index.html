@@ -4,6 +4,19 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Partner — Análise Crítica da Diretoria</title>
+<meta name="description" content="Partner — preparação, condução e registro da análise crítica da direção (ISO 9001, item 9.3).">
+<meta name="application-name" content="Partner ACD">
+<meta name="theme-color" content="#1F4E79" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#121821" media="(prefers-color-scheme: dark)">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+<link rel="icon" type="image/svg+xml" href="icons/icon.svg">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Partner ACD">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="msapplication-TileColor" content="#1F4E79">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Great+Vibes&display=swap" rel="stylesheet">
@@ -525,6 +538,15 @@ fieldset[disabled]{opacity:.7}
 }
 @keyframes drw{from{transform:translateX(-100%)}to{transform:none}}
 @media (prefers-reduced-motion:reduce){body.drawer-open nav.side{animation:none}}
+.inst-btn{margin-top:8px;border:1px dashed color-mix(in srgb,var(--primary) 45%,var(--line))!important;color:var(--primary)!important;background:var(--primary-soft)!important}
+.inst-btn:hover{filter:brightness(.97)}
+html.pwa-standalone [data-tool="instalar"],html.pwa-installed [data-tool="instalar"]{display:none!important}
+.inst-steps{display:flex;flex-direction:column;gap:10px;margin:4px 0 0;padding:0;list-style:none;counter-reset:st}
+.inst-steps li{display:flex;gap:12px;align-items:flex-start;border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+.inst-steps li::before{counter-increment:st;content:counter(st);width:26px;height:26px;border-radius:8px;display:grid;place-items:center;flex:none;background:var(--primary-soft);color:var(--primary);font-weight:700;font-size:.85rem}
+.inst-plat{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px;margin-top:14px}
+.inst-plat div{border:1px solid var(--line);border-radius:8px;padding:9px 12px;font-size:.8rem}
+.inst-plat b{display:block;font-size:.85rem;margin-bottom:2px}
 @media print{nav.side,.topbar,.mobile-nav,.bnav,.head .row,.tabs,.btn{display:none!important}.app{display:block}.panel{box-shadow:none;border:0}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 </style>
@@ -545,8 +567,21 @@ fieldset[disabled]{opacity:.7}
 (function(){
 "use strict";
 
+/* ---------- Armazenamento isolado ----------
+   Todos os apps publicados em eguilherme88-wq.github.io dividem o mesmo
+   localStorage, sessionStorage e Cache Storage. Por isso todas as chaves deste
+   app usam o prefixo exclusivo "partner-acd:". */
+const NS="partner-acd:";
+const K={dados:NS+"dados-v1",tema:NS+"tema",sessao:NS+"sessao",migrado:NS+"migrado-v1"};
+(function migrar(){try{
+  if(localStorage.getItem(K.migrado))return;
+  if(!localStorage.getItem(K.dados)){const old=localStorage.getItem("analise-critica-v1");if(old)localStorage.setItem(K.dados,old);}
+  if(!localStorage.getItem(K.tema)){const t=localStorage.getItem("ac-theme");if(t)localStorage.setItem(K.tema,t);}
+  localStorage.setItem(K.migrado,"1");
+}catch(e){}})();
+
 /* ---------- Tema (antes de tudo, para não piscar) ---------- */
-try{const t=localStorage.getItem("ac-theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t;}catch(e){}
+try{const t=localStorage.getItem(K.tema);if(t==="light"||t==="dark")document.documentElement.dataset.theme=t;}catch(e){}
 
 /* ---------- Constantes ---------- */
 const MESES=["jan","fev","mar","abr","mai","jun","jul","ago","set","out","nov","dez"];
@@ -600,7 +635,7 @@ function sortInd(a,b){return (a.processo||"").localeCompare(b.processo||"")||a.n
 function metaTxt(i){return `${i.sentido==="menor"?"≤":"≥"} ${fmtNum(i.meta)} ${i.unidade||""}`.trim();}
 
 /* ---------- Persistência ---------- */
-const LS_KEY="analise-critica-v1";
+const LS_KEY=K.dados;
 function saveLocal(){try{localStorage.setItem(LS_KEY,JSON.stringify(S));}catch(e){}}
 function loadLocal(){try{const r=JSON.parse(localStorage.getItem(LS_KEY)||"null");if(r){for(const c in S)S[c]=r[c]||{};}}catch(e){}}
 async function put(col,obj){
@@ -724,7 +759,8 @@ const IC={
  person:'<circle cx="12" cy="7" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/>',
  gauge:'<path d="M4 18a8 8 0 1 1 16 0"/><path d="M12 18l4-6"/><circle cx="12" cy="18" r="1.2"/>',
  leaf:'<path d="M5 19c0-9 6-14 15-14 0 9-5 15-14 15"/><path d="M5 19l8-8"/>',
- alert:'<circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5h.01"/>'
+ alert:'<circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5h.01"/>',
+ install:'<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M12 7v6M9.5 10.5L12 13l2.5-2.5M8 20h8M12 16v4"/>'
 };
 function ic(n,cls){return `<svg class="ic ${cls||""}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${IC[n]||IC.gauge}</svg>`;}
 const IC_BAR='<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>';
@@ -804,7 +840,7 @@ const NIV_ACESSO=["Sem acesso","Visualizar","Editar"];
 const MATRIZ_PADRAO={master:{painel:2,indicadores:2,resultados:3,reunioes:2,acoes:2,funcionarios:1,empresa:1},usuario:{painel:1,indicadores:1,resultados:2,reunioes:1,acoes:2,funcionarios:0,empresa:0}};
 let pronto=!(window.claude&&typeof window.claude.use==="function");
 setTimeout(()=>{if(!pronto){pronto=true;render();}},12000);
-try{UI.me=sessionStorage.getItem("ac-sess")||null;}catch(e){UI.me=null;}
+try{UI.me=sessionStorage.getItem(K.sessao)||null;}catch(e){UI.me=null;}
 function eu(){const f=UI.me&&S.funcionarios[UI.me];return f&&f.ativo!==false&&f.nivel&&f.senhaHash?f:null;}
 function isAdmin(){const f=eu();return !!f&&f.nivel==="administrador";}
 function matriz(){const m=S.config.acessos||{};return {master:{...MATRIZ_PADRAO.master,...(m.master||{})},usuario:{...MATRIZ_PADRAO.usuario,...(m.usuario||{})}};}
@@ -858,7 +894,7 @@ function modalSobre(){
   ${c.empresa?`<p class="small" style="margin:16px 0 0"><b>Licenciado para:</b> ${esc(c.empresa)}</p>`:""}
   <p class="small muted" style="margin:6px 0 0">${ic("info")} ${db?"Dados compartilhados com quem acessa esta página.":"Dados salvos neste navegador."}</p>
   <div class="sobre-copy"><b>© ${ano} ${SISTEMA.nome}. Todos os direitos reservados.</b><br>Este software, sua marca e sua documentação são protegidos pela legislação brasileira de programas de computador (Lei nº 9.609/1998) e de direitos autorais (Lei nº 9.610/1998). É proibida a cópia, reprodução, distribuição ou modificação, total ou parcial, sem autorização do titular.</div>
-  <div class="actions"><button class="btn pri" data-m="close">Fechar</button></div></div>`,()=>{},null,"md sobre");
+  <div class="actions"><button class="btn" data-tool="instalar">${ic("install")}Instalar app</button><button class="btn pri" data-m="close">Fechar</button></div></div>`,()=>{},null,"md sobre");
 }
 
 /* Logomarca */
@@ -911,7 +947,7 @@ let falhas=0,bloqueioAte=0;
 function authHtml(modo){
   const c=cfg();
   const hero=`<div class="auth-hero"><img src="${LOGO_W}" alt="${SISTEMA.nome} — ${SISTEMA.sub}"></div>`;
-  const rod=`<p class="auth-foot">${copyTxt()} · <button class="linkbtn" data-tool="sobre">Sobre o sistema</button></p>`;
+  const rod=`<p class="auth-foot"><button class="linkbtn" data-tool="instalar">${ic("install")}Instalar app</button><br>${copyTxt()} · <button class="linkbtn" data-tool="sobre">Sobre o sistema</button></p>`;
   const marca=hero;
   if(modo==="load")return `<div class="auth-card">${marca}<p class="muted">Carregando…</p>${rod}</div>`;
   if(modo==="setup"){const fs=funcs(true);return `<div class="auth-card wide">${marca}<h1>Configuração inicial</h1><p class="muted small">Crie o primeiro administrador. Ele terá acesso total e poderá cadastrar os demais acessos, a matriz de permissões e as áreas de cada pessoa.</p>
@@ -933,7 +969,7 @@ function bindAuth(modo){
   if(modo==="setup"){const sel=a.querySelector("#su-func");const nv=a.querySelector("#su-novo");if(sel)sel.onchange=()=>{nv.hidden=!!sel.value;};a.querySelector("#su-go").onclick=doSetup;enter(doSetup);}
 }
 function entrar(f){
-  UI.me=f.id;try{sessionStorage.setItem("ac-sess",f.id);}catch(e){}
+  UI.me=f.id;try{sessionStorage.setItem(K.sessao,f.id);}catch(e){}
   UI.authMode=undefined;falhas=0;const p=pendentesMinhas().length;
   UI.view=p?"assinaturas":"painel";render();
   toast(`Olá, ${f.nome.split(" ")[0]}${p?` — ${p} ata${p>1?"s":""} aguardando sua assinatura`:""}`);
@@ -968,7 +1004,7 @@ function gate(){
   if(UI.authMode!==modo){UI.authMode=modo;a.innerHTML=authHtml(modo);bindAuth(modo);}
   return false;
 }
-function sair(){UI.me=null;try{sessionStorage.removeItem("ac-sess");}catch(e){}if(modalOpen){modalStack=[];closeModal(true);}UI.authMode=undefined;render();}
+function sair(){UI.me=null;try{sessionStorage.removeItem(K.sessao);}catch(e){}if(modalOpen){modalStack=[];closeModal(true);}UI.authMode=undefined;render();}
 function viewsPermitidas(){return {painel:pode("painel"),indicadores:pode("indicadores")||pode("resultados"),reunioes:pode("reunioes"),reuniao:pode("reunioes"),acoes:pode("acoes"),funcionarios:pode("funcionarios")||pode("empresa"),assinaturas:true};}
 
 /* Proteção dos botões conforme a matriz */
@@ -1093,9 +1129,52 @@ function isMobile(){return matchMedia("(max-width:860px)").matches;}
 let _mob=isMobile();window.addEventListener("resize",()=>{const m=isMobile();if(m!==_mob){_mob=m;if(!modalOpen)render();}});
 const CURTO={painel:"Painel",indicadores:"Indicadores",reunioes:"Reuniões",acoes:"Ações",assinaturas:"Assinar",funcionarios:"Equipe"};
 
+/* ---------- Instalação como aplicativo (PWA) ---------- */
+let promptInstalar=null;
+function emModoApp(){return matchMedia("(display-mode: standalone)").matches||matchMedia("(display-mode: window-controls-overlay)").matches||navigator.standalone===true;}
+function marcarModo(){document.documentElement.classList.toggle("pwa-standalone",emModoApp());}
+marcarModo();try{matchMedia("(display-mode: standalone)").addEventListener("change",marcarModo);}catch(e){}
+window.addEventListener("beforeinstallprompt",e=>{e.preventDefault();promptInstalar=e;document.documentElement.classList.remove("pwa-installed");});
+window.addEventListener("appinstalled",()=>{promptInstalar=null;document.documentElement.classList.add("pwa-installed");toast("Partner instalado. Abra pelo menu de aplicativos do seu dispositivo.");});
+function plataforma(){
+  const ua=navigator.userAgent||"",ios=/iPad|iPhone|iPod/.test(ua)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);
+  return {ios,android:/Android/i.test(ua),firefox:/Firefox|FxiOS/i.test(ua),samsung:/SamsungBrowser/i.test(ua),edge:/Edg\//.test(ua),safariMac:!ios&&/Macintosh/.test(ua)&&/Safari/.test(ua)&&!/Chrome|Chromium|Edg/.test(ua)};
+}
+async function instalarApp(){
+  if(emModoApp()){toast("O Partner já está aberto como aplicativo.");return;}
+  if(promptInstalar){
+    const e=promptInstalar;promptInstalar=null;
+    try{e.prompt();const r=await e.userChoice;if(r&&r.outcome==="accepted")toast("Instalando o Partner…");}catch(x){guiaInstalacao();}
+    return;
+  }
+  guiaInstalacao();
+}
+function guiaInstalacao(){
+  const p=plataforma();let passos,tit;
+  if(location.protocol==="file:"){tit="Abra pelo endereço publicado";passos=["Este arquivo foi aberto direto do computador, e o navegador só instala aplicativos abertos por um endereço https.",`Abra <b>${esc("https://eguilherme88-wq.github.io/analise-critica/")}</b> no Chrome ou no Edge.`,"Clique em <b>Instalar app</b> no menu."];}
+  else if(p.ios){tit="iPhone e iPad";passos=["Abra esta página no <b>Safari</b>.","Toque em <b>Compartilhar</b> (o quadrado com a seta para cima).","Escolha <b>Adicionar à Tela de Início</b> e toque em <b>Adicionar</b>."];}
+  else if(p.android&&p.firefox){tit="Android — Firefox";passos=["Toque no menu <b>⋮</b>.","Escolha <b>Instalar</b> ou <b>Adicionar à tela inicial</b>."];}
+  else if(p.android){tit="Android e tablets";passos=["Toque no menu <b>⋮</b> do navegador.","Escolha <b>Instalar app</b> (ou <b>Adicionar à tela inicial</b>).","Confirme. O ícone do Partner aparece na gaveta de aplicativos."];}
+  else if(p.firefox){tit="Firefox no computador";passos=["O Firefox para computador não instala aplicativos web.","Abra este mesmo endereço no <b>Google Chrome</b>, <b>Microsoft Edge</b> ou <b>Chromium</b>.","Clique em <b>Instalar app</b> no menu do Partner."];}
+  else if(p.safariMac){tit="Safari no Mac";passos=["No menu <b>Arquivo</b>, escolha <b>Adicionar ao Dock</b>."];}
+  else {tit=p.edge?"Microsoft Edge":"Chrome / Chromium";passos=[`Clique no ícone de instalar na barra de endereço (à direita) ou abra o menu <b>${p.edge?"…":"⋮"}</b>.`,p.edge?"Escolha <b>Aplicativos › Instalar este site como aplicativo</b>.":"Escolha <b>Transmitir, salvar e compartilhar › Instalar página como app</b>.","Confirme. O Partner aparece no menu Iniciar (Windows) ou no menu de aplicativos (Linux)."];}
+  openModal(`<div class="zhead" style="margin-bottom:12px"><div class="ind-name"><span class="picto">${ic("install")}</span><div><h2 style="margin:0">Instalar o Partner</h2><span class="small muted">${tit}</span></div></div><button class="icon-btn" data-m="close" aria-label="Fechar">${ic("x")}</button></div>
+  <ol class="inst-steps">${passos.map(t=>`<li><span>${t}</span></li>`).join("")}</ol>
+  <div class="inst-plat"><div><b>Windows e Linux</b>Chrome, Edge ou Chromium: menu Iniciar ou lançador de aplicativos.</div><div><b>Android</b>Chrome, Edge ou Samsung Internet: gaveta de aplicativos.</div><div><b>iPhone e iPad</b>Safari: Tela de Início.</div></div>
+  <p class="small muted" style="margin:14px 0 0">${ic("shield")} O Partner é instalado de forma independente: tem nome, ícone, janela e dados próprios e não altera outros aplicativos instalados.</p>
+  <div class="actions"><button class="btn pri" data-m="close">Entendi</button></div>`,()=>{},null,"md");
+}
+function registrarSW(){
+  if(!("serviceWorker" in navigator)||!/^https?:$/.test(location.protocol)||window.claude)return;
+  window.addEventListener("load",()=>{navigator.serviceWorker.register("sw.js",{scope:"./"}).then(reg=>{
+    reg.addEventListener("updatefound",()=>{const w=reg.installing;if(!w)return;w.addEventListener("statechange",()=>{if(w.state==="installed"&&navigator.serviceWorker.controller)toast("Nova versão do Partner disponível. Feche e abra o app para atualizar.");});});
+  }).catch(()=>{});});
+}
+registrarSW();
+
 /* ---------- Tema e tela cheia ---------- */
 function temaAtual(){return document.documentElement.dataset.theme||(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light");}
-function alternarTema(){const n=temaAtual()==="dark"?"light":"dark";document.documentElement.dataset.theme=n;try{localStorage.setItem("ac-theme",n);}catch(e){}renderNav();}
+function alternarTema(){const n=temaAtual()==="dark"?"light":"dark";document.documentElement.dataset.theme=n;try{localStorage.setItem(K.tema,n);}catch(e){}renderNav();}
 async function alternarTelaCheia(){
   const on=!document.body.classList.contains("fs");
   document.body.classList.toggle("fs",on);
@@ -1133,8 +1212,9 @@ function renderNav(){
   const emp=cfg().empresa;
   document.getElementById("snav").innerHTML=`<div class="brand sys"><span class="sys-logo side">${sysLogo()}</span></div><div class="navlabel">Menu</div>`+
     VIEWS.map(([v,l])=>item(v,l)).join("")+
+    `<button class="inst-btn" data-tool="instalar" title="Instalar o Partner como aplicativo neste dispositivo">${ic("install")}<span>Instalar app</span></button>`+
     `<div class="side-foot">${me?`<div class="me-box"><span class="me-av">${esc(iniciais(me.nome))}</span><div><b>${esc(me.nome)}</b><small>${NIVEIS[me.nivel]}</small></div></div><div class="row" style="gap:6px;margin:8px 0 0"><button class="btn sm" data-me="conta">${ic("pen")}Minha conta</button><button class="btn sm ghost" data-me="sair">${ic("logout")}Sair</button></div>`:""}<div class="side-extra"><button class="btn sm ghost" data-tool="tema">${ic(temaAtual()==="dark"?"sun":"moon")}${temaAtual()==="dark"?"Tema claro":"Tema escuro"}</button><button class="btn sm ghost" data-tool="sobre">${ic("info")}Sobre o sistema</button></div></div>`;
-  document.getElementById("mnav").innerHTML=`<button class="icon-btn burger" data-tool="menu" aria-label="Abrir menu" aria-expanded="${document.body.classList.contains("drawer-open")}">${ic("menu")}</button><span class="sys-logo m">${sysLogo()}</span><span class="mtools">${me?`<button class="icon-btn" data-tool="conta" aria-label="Minha conta">${ic("person")}</button>`:""}</span>`;
+  document.getElementById("mnav").innerHTML=`<button class="icon-btn burger" data-tool="menu" aria-label="Abrir menu" aria-expanded="${document.body.classList.contains("drawer-open")}">${ic("menu")}</button><span class="sys-logo m">${sysLogo()}</span><span class="mtools"><button class="icon-btn" data-tool="instalar" aria-label="Instalar app" title="Instalar app">${ic("install")}</button>${me?`<button class="icon-btn" data-tool="conta" aria-label="Minha conta">${ic("person")}</button>`:""}</span>`;
   document.getElementById("bnav").innerHTML=VIEWS.filter(([v])=>perm[v]).map(([v,l])=>`<button class="${cur===v?"on":""}" data-nav="${v}" aria-label="${l}">${ICON[v]||ic("pen")}<span>${CURTO[v]||l}</span>${v==="acoes"&&atrasadas?`<i class="badge">${atrasadas}</i>`:""}${v==="assinaturas"&&pendAss?`<i class="badge">${pendAss}</i>`:""}</button>`).join("");
   const label=(VIEWS.find(x=>x[0]===cur)||[,""])[1];
   const r=UI.view==="reuniao"&&S.reunioes[UI.reuniaoId];
@@ -1146,7 +1226,7 @@ document.addEventListener("click",e=>{
   const n=e.target.closest("[data-nav]");
   if(n){fecharMenu();UI.view=n.dataset.nav;render();window.scrollTo(0,0);return;}
   const t=e.target.closest("[data-tool]");
-  if(t){const k=t.dataset.tool;if(k==="menu"){document.body.classList.toggle("drawer-open");renderNav();return;}if(k==="menu-close"){fecharMenu();return;}if(k!=="tema")fecharMenu();if(k==="tema")alternarTema();else if(k==="fs")alternarTelaCheia();else if(k==="sair")sair();else if(k==="conta")modalConta();else if(k==="sobre")modalSobre();return;}
+  if(t){const k=t.dataset.tool;if(k==="menu"){document.body.classList.toggle("drawer-open");renderNav();return;}if(k==="menu-close"){fecharMenu();return;}if(k!=="tema")fecharMenu();if(k==="instalar"){if(modalOpen)closeModal(true);instalarApp();}else if(k==="tema")alternarTema();else if(k==="fs")alternarTelaCheia();else if(k==="sair")sair();else if(k==="conta")modalConta();else if(k==="sobre")modalSobre();return;}
   const me=e.target.closest("[data-me]");
   if(me){fecharMenu();if(me.dataset.me==="sair")sair();else modalConta();}
 });
