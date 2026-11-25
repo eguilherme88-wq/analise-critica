@@ -338,6 +338,7 @@ body.authing .app,body.authing .mobile-nav{display:none!important}
 .auth-brand b{display:block}.auth-brand small{color:var(--muted);font-size:.8rem}
 .auth-err{min-height:1.2em;margin:0;color:var(--bad);font-size:.85rem}
 .btn.block{width:100%;justify-content:center;padding:10px}
+.bio-btn{padding:12px;font-weight:600}.bio-btn .ic{width:20px;height:20px}
 .me-box{display:flex;gap:10px;align-items:center}
 .me-box b{display:block;color:var(--ink);font-size:.85rem;line-height:1.2}.me-box small{font-size:.75rem}
 .me-av{width:32px;height:32px;border-radius:50%;background:var(--primary);color:var(--primary-ink);display:inline-grid;place-items:center;font-weight:700;font-size:.75rem;flex:none}
@@ -563,6 +564,7 @@ html.pwa-standalone [data-tool="instalar"],html.pwa-installed [data-tool="instal
 </div>
 <div id="modal-root"></div>
 
+<script src="firebase-config.js"></script>
 <script>
 (function(){
 "use strict";
@@ -572,7 +574,10 @@ html.pwa-standalone [data-tool="instalar"],html.pwa-installed [data-tool="instal
    localStorage, sessionStorage e Cache Storage. Por isso todas as chaves deste
    app usam o prefixo exclusivo "partner-acd:". */
 const NS="partner-acd:";
-const K={dados:NS+"dados-v1",tema:NS+"tema",sessao:NS+"sessao",migrado:NS+"migrado-v1"};
+const K={dados:NS+"dados-v1",tema:NS+"tema",sessao:NS+"sessao",migrado:NS+"migrado-v1",bio:NS+"biometria",bioOferta:NS+"bio-oferta"};
+/* Banco de dados Firebase: ativo quando firebase-config.js traz a configuração do projeto. */
+const FBCFG=window.PARTNER_FIREBASE&&window.PARTNER_FIREBASE.apiKey?window.PARTNER_FIREBASE:null;
+const FB={ativo:!!FBCFG,estado:"iniciando",fs:null,auth:null,user:null,erro:"",unsub:[]};
 (function migrar(){try{
   if(localStorage.getItem(K.migrado))return;
   if(!localStorage.getItem(K.dados)){const old=localStorage.getItem("analise-critica-v1");if(old)localStorage.setItem(K.dados,old);}
@@ -651,7 +656,8 @@ async function remove(col,id){
 }
 function handleDbError(e){
   const code=e&&e.code;
-  if(code==="invalid_argument")toast("Você tem acesso somente de leitura a estes dados.");
+  if(code==="invalid_argument"||code==="permission-denied")toast("Você não tem permissão para gravar estes dados.");
+  else if(code==="resource-exhausted")toast("Limite do banco de dados atingido. Tente de novo mais tarde.");
   else if(code==="quota_exceeded")toast("Limite de registros atingido. Exclua itens antigos para continuar.");
   else toast("Não foi possível salvar agora. Tente de novo em instantes.");
   scheduleRender();
@@ -663,23 +669,97 @@ function debounceSave(col,obj,ms=700){
   pending[k]=setTimeout(()=>{delete pending[k];put(col,S[col][obj.id]);},ms);
 }
 async function init(){
+  if(FB.ativo){render();iniciarFirebase();return;}
   loadLocal(); render();
   const C=window.claude;
   if(!C||typeof C.use!=="function")return;
   try{db=await C.use("db");}catch(e){db=null;}
   if(!db){pronto=true;render();}
   try{downloads=await C.use("downloads");}catch(e){downloads=null;}
-  if(db){
-    for(const col of Object.keys(S)){
-      db.collection(col).limit(1000).onSnapshot(snap=>{
-        const next={};
-        snap.docs.forEach(d=>{next[d.id]={...d.data(),id:d.id};});
-        for(const k in pending){const [c,id]=k.split("/");if(c===col&&S[col][id])next[id]=S[col][id];}
-        S[col]=next; if(col==="funcionarios"&&!pronto){pronto=true;render();} scheduleRender();
-      },err=>{console.warn(col,err);});
-    }
-  }
+  if(db)ouvirColecoes();
   scheduleRender();
+}
+function ouvirColecoes(){
+  for(const col of Object.keys(S)){
+    const un=db.collection(col).limit(1000).onSnapshot(snap=>{
+      const next={};
+      snap.docs.forEach(d=>{next[d.id]={...d.data(),id:d.id};});
+      for(const k in pending){const [c,id]=k.split("/");if(c===col&&S[col][id])next[id]=S[col][id];}
+      S[col]=next;
+      /* Sem internet e sem cópia local ainda: espera o servidor antes de liberar a tela inicial. */
+      const soCache=snap.empty&&snap.metadata&&snap.metadata.fromCache;
+      if(col==="funcionarios"&&!pronto&&!soCache){pronto=true;render();}
+      scheduleRender();
+    },err=>{console.warn(col,err);if(FB.ativo&&err&&err.code==="permission-denied"){FB.erro="Esta conta perdeu o acesso ao banco de dados.";desconectarFirebase();}});
+    if(typeof un==="function")FB.unsub.push(un);
+  }
+}
+
+/* ---------- Firebase (banco de dados na nuvem) ----------
+   Cada aparelho se conecta uma vez com a conta da empresa no Firebase
+   (e-mail e senha). A primeira conta que se conecta vira a dona do banco
+   (documento sys/dono) e as regras do Firestore só liberam os dados para ela.
+   Depois disso, cada pessoa entra com o próprio login do sistema ou biometria. */
+function carregarScript(src){return new Promise((res,rej)=>{const s=document.createElement("script");s.src=src;s.onload=res;s.onerror=()=>rej(new Error(src));document.head.appendChild(s);});}
+async function iniciarFirebase(){
+  try{
+    for(const m of ["app","auth","firestore"])await carregarScript("lib/firebase/firebase-"+m+"-compat.js");
+    const app=firebase.apps.length?firebase.app():firebase.initializeApp(FBCFG);
+    FB.fs=app.firestore();
+    try{await FB.fs.enablePersistence({synchronizeTabs:true});}catch(e){}
+    FB.auth=app.auth();
+    try{await FB.auth.setPersistence(firebase.auth.Auth.Persistence.LOCAL);}catch(e){}
+    FB.auth.onAuthStateChanged(u=>{
+      FB.user=u;
+      if(u){if(FB.estado!=="ok")vincularBanco(u);}
+      else{limparBanco();FB.estado="desconectado";UI.authMode=undefined;render();}
+    });
+  }catch(e){FB.estado="erro";FB.erro="Não foi possível carregar o banco de dados. Verifique a internet e recarregue a página.";UI.authMode=undefined;render();}
+}
+async function vincularBanco(u){
+  FB.estado="verificando";UI.authMode=undefined;render();
+  try{
+    const ref=FB.fs.collection("sys").doc("dono");
+    const snap=await ref.get();
+    let novo=false;
+    if(!snap.exists){await ref.set({uid:u.uid,email:u.email||"",criadoEm:new Date().toISOString()});novo=true;}
+    else if(snap.data().uid!==u.uid)throw {code:"nao-dono"};
+    db=FB.fs;FB.estado="ok";FB.erro="";
+    if(novo)await enviarDadosLocais();
+    ouvirColecoes();
+    render();
+  }catch(e){
+    console.warn(e);
+    FB.erro=e&&(e.code==="nao-dono"||e.code==="permission-denied")?"Esta conta não tem acesso a este banco de dados. Use a conta da empresa.":"Não foi possível abrir o banco de dados. Verifique a internet e tente de novo.";
+    FB.estado="desconectado";UI.authMode=undefined;
+    try{await FB.auth.signOut();}catch(x){render();}
+  }
+}
+function limparBanco(){
+  FB.unsub.forEach(f=>{try{f();}catch(e){}});FB.unsub=[];
+  db=null;pronto=false;for(const c in S)S[c]={};
+  UI.me=null;try{sessionStorage.removeItem(K.sessao);}catch(e){}
+}
+async function desconectarFirebase(){if(modalOpen){modalStack=[];closeModal(true);}limparBanco();if(FB.auth){try{await FB.auth.signOut();}catch(e){}}FB.estado="desconectado";UI.authMode=undefined;render();}
+/* Primeira conexão: leva para o banco os dados que já estavam neste aparelho. */
+async function enviarDadosLocais(){
+  let r=null;try{r=JSON.parse(localStorage.getItem(K.dados)||"null");}catch(e){}
+  if(!r)return;
+  const ops=[];
+  for(const col of Object.keys(S))for(const id in (r[col]||{})){const d=JSON.parse(JSON.stringify(r[col][id]));delete d.id;ops.push([col,id,d]);}
+  try{
+    for(let i=0;i<ops.length;i+=400){const b=FB.fs.batch();ops.slice(i,i+400).forEach(([c,id,d])=>b.set(FB.fs.collection(c).doc(id),d));await b.commit();}
+    if(ops.length)toast(ops.length+" registros deste aparelho foram enviados ao banco de dados");
+  }catch(e){console.warn(e);toast("Não foi possível enviar os dados deste aparelho ao banco.");}
+}
+function erroFirebase(e){
+  const c=(e&&e.code)||"";
+  const m={"auth/invalid-email":"E-mail inválido.","auth/missing-password":"Informe a senha.","auth/weak-password":"A senha precisa ter pelo menos 6 caracteres.",
+    "auth/email-already-in-use":"Já existe uma conta com este e-mail. Use Conectar.","auth/invalid-credential":"E-mail ou senha incorretos.",
+    "auth/wrong-password":"E-mail ou senha incorretos.","auth/user-not-found":"E-mail ou senha incorretos.","auth/invalid-login-credentials":"E-mail ou senha incorretos.",
+    "auth/too-many-requests":"Muitas tentativas. Aguarde alguns minutos.","auth/network-request-failed":"Sem conexão com a internet.",
+    "auth/operation-not-allowed":"O login por e-mail e senha não está ativado no Firebase (Authentication › Método de login)."};
+  return m[c]||"Não foi possível conectar"+(c?" ("+c+")":"")+".";
 }
 function scheduleRender(){
   if(renderQueued)return; renderQueued=true;
@@ -738,6 +818,7 @@ const IC={
  moon:'<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>',
  info:'<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/>',
  pen:'<path d="M3 21c3-1 5-3 7-6"/><path d="M14.5 4.5l5 5L10 19l-6 2 2-6z"/><path d="M13 6l5 5"/>',
+ finger:'<path d="M12 11v3.5a9 9 0 0 1-1.6 5"/><path d="M8.7 11a3.3 3.3 0 0 1 6.6 0v2.5a13 13 0 0 1-.9 4.8"/><path d="M5.6 15.5A10 10 0 0 0 6 12v-1a6 6 0 0 1 10.3-4.2"/><path d="M18 9.5c.3.5.4 1 .4 1.5v2a17 17 0 0 1-.5 4"/><path d="M4.2 8.5A8.5 8.5 0 0 1 17 4.6"/>',
  lock:'<rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>',
  logout:'<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>',
  expand:'<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
@@ -838,8 +919,8 @@ const NIVEIS={administrador:"Administrador",master:"Master",usuario:"Usuário"};
 const MODS=[["painel","Painel executivo"],["indicadores","Cadastro de indicadores"],["resultados","Lançamento de resultados"],["reunioes","Reuniões e atas"],["acoes","Plano de ação"],["funcionarios","Funcionários"],["empresa","Dados da empresa"]];
 const NIV_ACESSO=["Sem acesso","Visualizar","Editar"];
 const MATRIZ_PADRAO={master:{painel:2,indicadores:2,resultados:3,reunioes:2,acoes:2,funcionarios:1,empresa:1},usuario:{painel:1,indicadores:1,resultados:2,reunioes:1,acoes:2,funcionarios:0,empresa:0}};
-let pronto=!(window.claude&&typeof window.claude.use==="function");
-setTimeout(()=>{if(!pronto){pronto=true;render();}},12000);
+let pronto=!FB.ativo&&!(window.claude&&typeof window.claude.use==="function");
+if(!FB.ativo)setTimeout(()=>{if(!pronto){pronto=true;render();}},12000);
 try{UI.me=sessionStorage.getItem(K.sessao)||null;}catch(e){UI.me=null;}
 function eu(){const f=UI.me&&S.funcionarios[UI.me];return f&&f.ativo!==false&&f.nivel&&f.senhaHash?f:null;}
 function isAdmin(){const f=eu();return !!f&&f.nivel==="administrador";}
@@ -892,7 +973,7 @@ function modalSobre(){
   <p class="muted" style="margin:8px 0 16px">Sistema para preparar, conduzir e registrar a análise crítica da direção: indicadores do sistema de gestão, entradas e saídas da ISO 9001:2015, plano de ação e ata assinada eletronicamente.</p>
   <div class="sobre-grid">${rec.map(([i,t])=>`<div>${ic(i)}<span>${t}</span></div>`).join("")}</div>
   ${c.empresa?`<p class="small" style="margin:16px 0 0"><b>Licenciado para:</b> ${esc(c.empresa)}</p>`:""}
-  <p class="small muted" style="margin:6px 0 0">${ic("info")} ${db?"Dados compartilhados com quem acessa esta página.":"Dados salvos neste navegador."}</p>
+  <p class="small muted" style="margin:6px 0 0">${ic("info")} ${FB.ativo&&db?`Dados no banco de dados Firebase da empresa${FB.user&&FB.user.email?` (${esc(FB.user.email)})`:""}.`:db?"Dados compartilhados com quem acessa esta página.":"Dados salvos neste navegador."}</p>
   <div class="sobre-copy"><b>© ${ano} ${SISTEMA.nome}. Todos os direitos reservados.</b><br>Este software, sua marca e sua documentação são protegidos pela legislação brasileira de programas de computador (Lei nº 9.609/1998) e de direitos autorais (Lei nº 9.610/1998). É proibida a cópia, reprodução, distribuição ou modificação, total ou parcial, sem autorização do titular.</div>
   <div class="actions"><button class="btn" data-tool="instalar">${ic("install")}Instalar app</button><button class="btn pri" data-m="close">Fechar</button></div></div>`,()=>{},null,"md sobre");
 }
@@ -942,14 +1023,100 @@ function recortar(cv){
 }
 async function assinaturaDigitada(nome){const cv=document.createElement("canvas");cv.width=600;cv.height=190;await desenharNome(cv.getContext("2d"),cv,nome);return recortar(cv);}
 
+/* ---------- Acesso por biometria (WebAuthn) ----------
+   Usa o sensor do próprio aparelho (impressão digital, rosto ou PIN do celular).
+   A credencial fica neste aparelho e vale para uma pessoa; trocar a senha
+   (inclusive pelo administrador) desativa a biometria até a pessoa ativar de novo. */
+const BIO={ok:false};
+function b64u(buf){return btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");}
+function deB64u(t){t=String(t).replace(/-/g,"+").replace(/_/g,"/");while(t.length%4)t+="=";return Uint8Array.from(atob(t),c=>c.charCodeAt(0));}
+function bioLista(){try{return JSON.parse(localStorage.getItem(K.bio)||"{}")||{};}catch(e){return {};}}
+function bioSalvar(m){try{localStorage.setItem(K.bio,JSON.stringify(m));}catch(e){}}
+function bioValido(id,m){const e=(m||bioLista())[id],f=S.funcionarios[id];return !!(e&&f&&f.ativo!==false&&f.nivel&&f.senhaHash&&f.salt===e.salt);}
+function bioPessoas(){const m=bioLista();return Object.keys(m).filter(id=>bioValido(id,m));}
+function celular(){try{return matchMedia("(pointer:coarse)").matches;}catch(e){return false;}}
+(async()=>{try{BIO.ok=!!(window.PublicKeyCredential&&window.isSecureContext&&await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable());}catch(e){BIO.ok=false;}
+  if(BIO.ok&&UI.authMode==="login"){UI.authMode=undefined;render();}})();
+async function bioAtivar(f){
+  const cred=await navigator.credentials.create({publicKey:{
+    challenge:crypto.getRandomValues(new Uint8Array(32)),
+    rp:{name:SISTEMA.nome+" ACD"},
+    user:{id:crypto.getRandomValues(new Uint8Array(16)),name:f.login||f.nome,displayName:f.nome},
+    pubKeyCredParams:[{type:"public-key",alg:-7},{type:"public-key",alg:-257}],
+    authenticatorSelection:{authenticatorAttachment:"platform",userVerification:"required",residentKey:"discouraged"},
+    attestation:"none",timeout:60000}});
+  const r=cred.response;let pk=null,alg=null;
+  try{if(typeof r.getPublicKey==="function"){const k=r.getPublicKey();if(k){pk=b64u(k);alg=r.getPublicKeyAlgorithm();}}}catch(e){}
+  const m=bioLista();m[f.id]={cred:cred.id,pk,alg,nome:f.nome,salt:f.salt,em:new Date().toISOString()};bioSalvar(m);
+  try{const o=JSON.parse(localStorage.getItem(K.bioOferta)||"[]");if(!o.includes(f.id)){o.push(f.id);localStorage.setItem(K.bioOferta,JSON.stringify(o));}}catch(e){}
+}
+function bioDesativar(id){const m=bioLista();delete m[id];bioSalvar(m);}
+function derParaRaw(der){
+  let p=2;if(der[1]&0x80)p+=der[1]&0x7f;
+  const ler=()=>{p++;const n=der[p++];let v=der.slice(p,p+n);p+=n;while(v.length>32&&v[0]===0)v=v.slice(1);const o=new Uint8Array(32);o.set(v,32-v.length);return o;};
+  const r=ler(),t=ler(),out=new Uint8Array(64);out.set(r);out.set(t,32);return out;
+}
+async function bioAssinaturaOk(e,ad,cdj,sig){
+  if(!e.pk)return true;
+  try{
+    const h=new Uint8Array(await crypto.subtle.digest("SHA-256",cdj));
+    const dados=new Uint8Array(ad.length+h.length);dados.set(ad);dados.set(h,ad.length);
+    if(e.alg===-7){const k=await crypto.subtle.importKey("spki",deB64u(e.pk),{name:"ECDSA",namedCurve:"P-256"},false,["verify"]);return await crypto.subtle.verify({name:"ECDSA",hash:"SHA-256"},k,derParaRaw(sig),dados);}
+    if(e.alg===-257){const k=await crypto.subtle.importKey("spki",deB64u(e.pk),{name:"RSASSA-PKCS1-v1_5",hash:"SHA-256"},false,["verify"]);return await crypto.subtle.verify("RSASSA-PKCS1-v1_5",k,sig,dados);}
+    return true;
+  }catch(x){return false;}
+}
+/* Pede a biometria e devolve o funcionário confirmado (ou null). */
+async function bioConferir(ids){
+  const m=bioLista();const val=ids.filter(id=>bioValido(id,m));if(!val.length)return null;
+  const ch=crypto.getRandomValues(new Uint8Array(32));
+  const a=await navigator.credentials.get({publicKey:{challenge:ch,userVerification:"required",timeout:60000,
+    allowCredentials:val.map(id=>({type:"public-key",id:deB64u(m[id].cred),transports:["internal","hybrid"]}))}});
+  if(!a)return null;
+  const fid=val.find(id=>m[id].cred===a.id);if(!fid)return null;
+  const r=a.response,cdj=new Uint8Array(r.clientDataJSON),ad=new Uint8Array(r.authenticatorData);
+  const cd=JSON.parse(new TextDecoder().decode(cdj));
+  if(cd.type!=="webauthn.get"||cd.challenge!==b64u(ch)||cd.origin!==location.origin)return null;
+  const rp=new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(location.hostname)));
+  if(rp.some((b,i)=>b!==ad[i]))return null;
+  if(!(ad[32]&4))return null;
+  if(!(await bioAssinaturaOk(m[fid],ad,cdj,new Uint8Array(r.signature))))return null;
+  return bioValido(fid)?S.funcionarios[fid]:null;
+}
+function bioMsgErro(e){return e&&e.name==="NotAllowedError"?"Biometria cancelada ou não reconhecida.":e&&e.name==="InvalidStateError"?"A biometria já está ativada neste aparelho.":"A biometria não está disponível agora. Use o login e a senha.";}
+async function doBio(){
+  if(Date.now()<bloqueioAte){authErr("Muitas tentativas. Aguarde alguns segundos.");return;}
+  authErr("Aguardando a biometria…");
+  try{const f=await bioConferir(bioPessoas());if(!f){authErr("Não foi possível confirmar a biometria. Entre com login e senha.");return;}authErr("");entrar(f);}
+  catch(e){authErr(bioMsgErro(e));}
+}
+function ofertarBio(f){
+  if(!BIO.ok||!celular()||bioValido(f.id))return;
+  let o=[];try{o=JSON.parse(localStorage.getItem(K.bioOferta)||"[]");}catch(e){}
+  if(o.includes(f.id))return;
+  try{o.push(f.id);localStorage.setItem(K.bioOferta,JSON.stringify(o));}catch(e){}
+  openModal(`<div class="zhead" style="margin-bottom:10px"><div class="ind-name"><span class="picto">${ic("finger")}</span><div><h2 style="margin:0">Entrar com biometria?</h2><span class="small muted">Neste celular</span></div></div><button class="icon-btn" data-m="close" aria-label="Fechar">${ic("x")}</button></div>
+  <p>Da próxima vez, entre com a impressão digital ou o reconhecimento facial deste aparelho, sem digitar a senha. Você pode desativar em <b>Minha conta</b>.</p>
+  <div class="actions"><button class="btn" data-m="close">Agora não</button><button class="btn pri" data-m="bio-on">${ic("finger")}Ativar biometria</button></div>`,
+  async act=>{if(act!=="bio-on")return;try{await bioAtivar(eu());closeModal();toast("Biometria ativada neste aparelho");}catch(e){toast(bioMsgErro(e));}},null,"md");
+}
+
 /* Telas de entrada */
 let falhas=0,bloqueioAte=0;
 function authHtml(modo){
   const c=cfg();
   const hero=`<div class="auth-hero"><img src="${LOGO_W}" alt="${SISTEMA.nome} — ${SISTEMA.sub}"></div>`;
-  const rod=`<p class="auth-foot"><button class="linkbtn" data-tool="instalar">${ic("install")}Instalar app</button><br>${copyTxt()} · <button class="linkbtn" data-tool="sobre">Sobre o sistema</button></p>`;
+  const fbSair=FB.ativo&&FB.estado==="ok"?`<br><button class="linkbtn" data-tool="fb-sair">${ic("logout")}Desconectar este aparelho do banco</button>`:"";
+  const rod=`<p class="auth-foot"><button class="linkbtn" data-tool="instalar">${ic("install")}Instalar app</button>${fbSair}<br>${copyTxt()} · <button class="linkbtn" data-tool="sobre">Sobre o sistema</button></p>`;
   const marca=hero;
-  if(modo==="load")return `<div class="auth-card">${marca}<p class="muted">Carregando…</p>${rod}</div>`;
+  if(modo==="load")return `<div class="auth-card">${marca}<p class="muted">${FB.ativo&&FB.estado!=="ok"?"Conectando ao banco de dados…":"Carregando…"}</p>${rod}</div>`;
+  if(modo==="erro")return `<div class="auth-card">${marca}<h1>Banco de dados</h1><p class="auth-err" role="alert">${esc(FB.erro)}</p><button class="btn pri block" onclick="location.reload()">Tentar de novo</button>${rod}</div>`;
+  if(modo==="conectar")return `<div class="auth-card">${marca}<h1>Conectar ao banco de dados</h1>
+    <p class="muted small" style="margin:0">Entre com a conta da empresa no Firebase. Cada aparelho faz isso uma vez; depois, cada pessoa entra com o próprio login ou com a biometria.</p>
+    <label class="f">E-mail da conta da empresa<span class="search">${ic("person")}<input type="email" id="fb-email" autocomplete="username" autocapitalize="off" inputmode="email"></span></label>
+    <label class="f">Senha<span class="search">${ic("lock")}<input type="password" id="fb-senha" autocomplete="current-password"></span></label>
+    <p class="auth-err" id="au-err" role="alert">${esc(FB.erro||"")}</p><button class="btn pri block" id="fb-go">${ic("right")}Conectar</button>
+    <p class="small muted" style="margin:6px 0 0;text-align:center"><button class="linkbtn" id="fb-reset">Esqueci a senha</button> · <button class="linkbtn" id="fb-criar">Primeiro acesso: criar a conta</button></p>${rod}</div>`;
   if(modo==="setup"){const fs=funcs(true);return `<div class="auth-card wide">${marca}<h1>Configuração inicial</h1><p class="muted small">Crie o primeiro administrador. Ele terá acesso total e poderá cadastrar os demais acessos, a matriz de permissões e as áreas de cada pessoa.</p>
     ${fs.length?`<label class="f">Administrador<select id="su-func"><option value="">Novo cadastro</option>${fs.map(f=>`<option value="${f.id}">${esc(f.nome)}${f.cargo?` — ${esc(f.cargo)}`:""}</option>`).join("")}</select></label>`:""}
     <div class="grid2" id="su-novo"><label class="f">Nome completo<input type="text" id="su-nome"></label><label class="f">Cargo<input type="text" id="su-cargo" placeholder="Ex.: Gerente da qualidade"></label></div>
@@ -959,14 +1126,34 @@ function authHtml(modo){
     <label class="f">Login<span class="search">${ic("person")}<input type="text" id="lg-user" autocomplete="username" autocapitalize="off"></span></label>
     <label class="f">Senha<span class="search">${ic("lock")}<input type="password" id="lg-pass" autocomplete="current-password"></span></label>
     <p class="auth-err" id="au-err" role="alert"></p><button class="btn pri block" id="lg-go">${ic("right")}Entrar</button>
+    ${bioBotao()}
     <p class="small muted" style="margin:6px 0 0;text-align:center">Esqueceu a senha? Peça ao administrador para definir uma nova.</p>${rod}</div>`;
+}
+function bioBotao(){
+  if(!BIO.ok)return "";const ps=bioPessoas();if(!ps.length)return "";
+  const nomes=ps.map(id=>S.funcionarios[id].nome.split(" ")[0]).join(", ");
+  return `<button class="btn block bio-btn" id="lg-bio">${ic("finger")}Entrar com biometria</button><p class="small muted" style="margin:-6px 0 0;text-align:center">${esc(nomes)}</p>`;
 }
 function authErr(t){const e=document.getElementById("au-err");if(e)e.textContent=t||"";}
 function bindAuth(modo){
   const a=document.getElementById("auth");
   const enter=fn=>a.querySelectorAll("input").forEach(i=>i.addEventListener("keydown",e=>{if(e.key==="Enter")fn();}));
-  if(modo==="login"){a.querySelector("#lg-go").onclick=doLogin;enter(doLogin);setTimeout(()=>{const u=a.querySelector("#lg-user");if(u)u.focus();},30);}
+  if(modo==="login"){a.querySelector("#lg-go").onclick=doLogin;enter(doLogin);const b=a.querySelector("#lg-bio");if(b)b.onclick=doBio;if(!b||!celular())setTimeout(()=>{const u=a.querySelector("#lg-user");if(u)u.focus();},30);}
+  if(modo==="conectar"){a.querySelector("#fb-go").onclick=()=>fbEntrar(false);a.querySelector("#fb-criar").onclick=()=>fbEntrar(true);a.querySelector("#fb-reset").onclick=fbReset;enter(()=>fbEntrar(false));}
   if(modo==="setup"){const sel=a.querySelector("#su-func");const nv=a.querySelector("#su-novo");if(sel)sel.onchange=()=>{nv.hidden=!!sel.value;};a.querySelector("#su-go").onclick=doSetup;enter(doSetup);}
+}
+async function fbEntrar(criar){
+  const email=document.getElementById("fb-email").value.trim(),senha=document.getElementById("fb-senha").value;
+  if(!email||!senha){authErr("Informe o e-mail e a senha.");return;}
+  if(criar&&!confirm("Criar a conta da empresa com o e-mail "+email+"?\n\nUse este primeiro acesso só uma vez: a primeira conta conectada passa a ser a dona do banco de dados."))return;
+  FB.erro="";authErr(criar?"Criando a conta…":"Conectando…");
+  try{if(criar)await FB.auth.createUserWithEmailAndPassword(email,senha);else await FB.auth.signInWithEmailAndPassword(email,senha);}
+  catch(e){authErr(erroFirebase(e));}
+}
+async function fbReset(){
+  const email=document.getElementById("fb-email").value.trim();
+  if(!email){authErr("Digite o e-mail da conta da empresa e toque em Esqueci a senha.");return;}
+  try{await FB.auth.sendPasswordResetEmail(email);authErr("");toast("Enviamos um e-mail para redefinir a senha.");}catch(e){authErr(erroFirebase(e));}
 }
 function entrar(f){
   UI.me=f.id;try{sessionStorage.setItem(K.sessao,f.id);}catch(e){}
@@ -981,7 +1168,7 @@ async function doLogin(){
   authErr("Verificando…");
   const ok=f&&await conferirSenha(f,s);
   if(!ok){falhas++;if(falhas>=5){bloqueioAte=Date.now()+30000;falhas=0;}authErr(window.crypto&&crypto.subtle?"Login ou senha incorretos.":"Este navegador não permite a verificação de senha nesta página.");return;}
-  entrar(f);
+  entrar(f);ofertarBio(f);
 }
 async function doSetup(){
   const g=id=>{const e=document.getElementById(id);return e?e.value:"";};
@@ -997,7 +1184,7 @@ async function doSetup(){
   await put("funcionarios",f);entrar(f);
 }
 function gate(){
-  const modo=!pronto?"load":!temAdmin()?"setup":!eu()?"login":null;
+  const modo=FB.ativo&&FB.estado!=="ok"?(FB.estado==="desconectado"?"conectar":FB.estado==="erro"?"erro":"load"):!pronto?"load":!temAdmin()?"setup":!eu()?"login":null;
   const a=document.getElementById("auth");
   if(!modo){if(UI.authMode!==null){UI.authMode=null;a.hidden=true;a.innerHTML="";document.body.classList.remove("authing");}return true;}
   document.body.classList.add("authing");a.hidden=false;
@@ -1064,13 +1251,14 @@ function modalAssinar(rid){
     <div class="assin-prev">${f.assinaturaImg?`<img src="${f.assinaturaImg}" alt="Sua assinatura">`:`<span class="assin-typed">${esc(f.nome)}</span><span class="small muted">Assinatura gerada pelo nome. Você pode desenhar a sua em "Minha assinatura".</span>`}<small>${esc(f.nome)}${f.cargo?` · ${esc(f.cargo)}`:""}</small></div>
     <div class="assin-form"><label class="check" style="margin:0 0 10px"><input type="checkbox" name="li"> Li a ata e concordo com o seu conteúdo.</label>
     <label class="f">Confirme sua senha<input type="password" name="senha" autocomplete="current-password"></label>
-    <div class="row" style="margin-top:10px;justify-content:flex-end"><button class="btn" data-m="minha">${ic("edit")}Minha assinatura</button><button class="btn pri" data-m="assinar">${ic("pen")}Assinar eletronicamente</button></div></div>
+    <div class="row" style="margin-top:10px;justify-content:flex-end;flex-wrap:wrap"><button class="btn" data-m="minha">${ic("edit")}Minha assinatura</button>${BIO.ok&&bioValido(f.id)?`<button class="btn" data-m="assinar-bio">${ic("finger")}Assinar com biometria</button>`:""}<button class="btn pri" data-m="assinar">${ic("pen")}Assinar eletronicamente</button></div></div>
   </div>`,async(act,root)=>{
     if(act==="minha"){closeModal(true);modalConta();modalStack.push(()=>modalAssinar(rid));return;}
-    if(act!=="assinar")return;
+    if(act!=="assinar"&&act!=="assinar-bio")return;
     if(!root.querySelector("[name=li]").checked){toast("Confirme que leu a ata antes de assinar.");return;}
     const me=eu();
-    if(!(await conferirSenha(me,root.querySelector("[name=senha]").value))){toast("Senha incorreta.");return;}
+    if(act==="assinar-bio"){let okb=null;try{okb=await bioConferir([me.id]);}catch(e){toast(bioMsgErro(e));return;}if(!okb||okb.id!==me.id){toast("Biometria não confirmada.");return;}}
+    else if(!(await conferirSenha(me,root.querySelector("[name=senha]").value))){toast("Senha incorreta.");return;}
     const em=new Date().toISOString();
     const img=me.assinaturaImg||await assinaturaDigitada(me.nome);
     const codigo=fmtCodigo(await sha256([r.id,me.id,em,r.hashAta||""].join("|")));
@@ -1084,10 +1272,16 @@ function modalConta(){
   <h3 class="hi">${ic("pen")}Assinatura eletrônica</h3><p class="small muted" style="margin:2px 0 8px">Desenhe com o mouse ou o dedo, ou gere a partir do seu nome. Ela é aplicada nas atas que você assinar.</p>
   <div class="pad-wrap"><canvas id="pad" width="600" height="190" aria-label="Área para desenhar a assinatura"></canvas><span class="pad-line"></span><span class="pad-x">✕</span></div>
   <div class="row" style="justify-content:space-between;margin-top:8px"><div class="row"><button class="btn sm" data-m="limpar">${ic("trash")}Limpar</button><button class="btn sm" data-m="digitada">${ic("edit")}Gerar pelo nome</button></div><button class="btn pri sm" data-m="salvar-ass">${ic("check")}Salvar assinatura</button></div>
+  <h3 class="hi" style="margin-top:24px">${ic("finger")}Acesso por biometria</h3>
+  ${BIO.ok?(bioValido(f.id)?`<div class="row" style="justify-content:space-between;margin-top:8px"><span class="pill ok">${ic("ok")}Ativada neste aparelho</span><button class="btn sm" data-m="bio-off">${ic("x")}Desativar</button></div>`
+    :`<div class="row" style="justify-content:space-between;margin-top:8px;gap:12px"><span class="small muted">Entre e assine atas com a impressão digital ou o reconhecimento facial deste aparelho.</span><button class="btn pri sm" data-m="bio-on">${ic("finger")}Ativar</button></div>`)
+    :`<p class="small muted" style="margin:6px 0 0">Este aparelho ou navegador não oferece biometria para o app. No celular, abra o Partner instalado (ou pelo Chrome/Safari) com a impressão digital ou o reconhecimento facial configurados no aparelho.</p>`}
   <h3 class="hi" style="margin-top:24px">${ic("lock")}Alterar senha</h3>
   <div class="grid3" style="margin-top:8px"><label class="f">Senha atual<input type="password" name="atual" autocomplete="current-password"></label><label class="f">Nova senha<input type="password" name="nova" autocomplete="new-password"></label><label class="f">Confirmar nova senha<input type="password" name="conf" autocomplete="new-password"></label></div>
   <div class="actions"><button class="btn" data-m="close">Fechar</button><button class="btn pri" data-m="senha">${ic("lock")}Alterar senha</button></div>`,
   async(act,root)=>{
+    if(act==="bio-on"){try{await bioAtivar(eu());toast("Biometria ativada neste aparelho");closeModal(true);modalConta();}catch(e){toast(bioMsgErro(e));}return;}
+    if(act==="bio-off"){bioDesativar(eu().id);toast("Biometria desativada neste aparelho");closeModal(true);modalConta();return;}
     const cv=root.querySelector("#pad");
     if(act==="limpar")pad.limpar();
     else if(act==="digitada"){await desenharNome(pad.ctx,cv,eu().nome);pad.sujo=true;}
@@ -1097,6 +1291,7 @@ function modalConta(){
       if(g("nova").length<6){toast("A nova senha precisa ter pelo menos 6 caracteres.");return;}
       if(g("nova")!==g("conf")){toast("As senhas não conferem.");return;}
       const salt=novoSalt();await put("funcionarios",{...eu(),salt,senhaHash:await hashSenha(g("nova"),salt)});
+      {const m=bioLista();if(m[eu().id]){m[eu().id].salt=salt;bioSalvar(m);}}
       ["atual","nova","conf"].forEach(n=>root.querySelector(`[name=${n}]`).value="");toast("Senha alterada");}
   },root=>{const cv=root.querySelector("#pad");pad=padInit(cv);
     if(f.assinaturaImg){const im=new Image();im.onload=()=>{const s=Math.min((cv.width-40)/im.width,(cv.height-30)/im.height,1.6);const w=im.width*s,h=im.height*s;pad.ctx.drawImage(im,(cv.width-w)/2,(cv.height-h)/2,w,h);};im.src=f.assinaturaImg;}},"md");
@@ -1226,7 +1421,7 @@ document.addEventListener("click",e=>{
   const n=e.target.closest("[data-nav]");
   if(n){fecharMenu();UI.view=n.dataset.nav;render();window.scrollTo(0,0);return;}
   const t=e.target.closest("[data-tool]");
-  if(t){const k=t.dataset.tool;if(k==="menu"){document.body.classList.toggle("drawer-open");renderNav();return;}if(k==="menu-close"){fecharMenu();return;}if(k!=="tema")fecharMenu();if(k==="instalar"){if(modalOpen)closeModal(true);instalarApp();}else if(k==="tema")alternarTema();else if(k==="fs")alternarTelaCheia();else if(k==="sair")sair();else if(k==="conta")modalConta();else if(k==="sobre")modalSobre();return;}
+  if(t){const k=t.dataset.tool;if(k==="menu"){document.body.classList.toggle("drawer-open");renderNav();return;}if(k==="menu-close"){fecharMenu();return;}if(k!=="tema")fecharMenu();if(k==="instalar"){if(modalOpen)closeModal(true);instalarApp();}else if(k==="tema")alternarTema();else if(k==="fs")alternarTelaCheia();else if(k==="sair")sair();else if(k==="fb-sair"){if(confirm("Desconectar este aparelho do banco de dados? Será preciso informar de novo o e-mail e a senha da conta da empresa."))desconectarFirebase();}else if(k==="conta")modalConta();else if(k==="sobre")modalSobre();return;}
   const me=e.target.closest("[data-me]");
   if(me){fecharMenu();if(me.dataset.me==="sair")sair();else modalConta();}
 });

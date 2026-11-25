@@ -26,12 +26,31 @@ Todos os repositórios publicados em `eguilherme88-wq.github.io` dividem o mesmo
 - **Caches com prefixo** `partner-acd-`: na atualização, o app só apaga os próprios caches.
 - **Dados com prefixo** `partner-acd:` no `localStorage` e no `sessionStorage` (dados, tema e sessão de login). Na primeira abertura, os dados da chave antiga `analise-critica-v1` são copiados, sem apagar o original.
 
+## Banco de dados (Firebase) e acesso por biometria
+
+Com o Firebase configurado, os dados ficam na nuvem (Cloud Firestore) e são os mesmos em todos os aparelhos. Sem configuração, o app continua salvando só no navegador.
+
+**Configurar uma vez:**
+
+1. [Console do Firebase](https://console.firebase.google.com/) › **Criar projeto** (o Google Analytics pode ficar desativado).
+2. **Authentication** › Começar › Método de login › ative **E-mail/senha**.
+3. **Firestore Database** › Criar banco de dados › local `southamerica-east1 (São Paulo)` › modo de produção.
+4. Em **Firestore › Regras**, cole o conteúdo de `firestore.rules` e clique em **Publicar**.
+5. **Configurações do projeto** › Seus apps › ícone **Web (`</>`)** › registre o app › copie os valores de `firebaseConfig` para `firebase-config.js` e publique no GitHub.
+
+**Primeiro acesso:** abra o app, informe o e-mail e a senha da conta da empresa e toque em **Primeiro acesso: criar a conta**. Essa conta vira a dona do banco de dados (só ela lê e grava os dados) e os dados que já estavam no aparelho são enviados para a nuvem. Nos demais aparelhos, use **Conectar** com o mesmo e-mail e senha. Depois disso, cada pessoa entra com o próprio login do sistema.
+
+**Biometria:** no celular, depois de entrar com login e senha, o app oferece **Ativar biometria** (também em **Minha conta**). Daí em diante, a pessoa entra e assina atas com a impressão digital ou o reconhecimento facial do aparelho. A biometria vale só para aquele aparelho e é desativada automaticamente quando a senha da pessoa é trocada.
+
 ## Arquivos
 
 ```
 index.html              aplicativo (arquivo único)
 manifest.webmanifest    identidade do app instalado
 sw.js                   funcionamento offline
+firebase-config.js      configuração do projeto Firebase
+firestore.rules         regras de segurança do banco de dados
+lib/firebase/           SDK do Firebase 10.14.1 (funciona offline)
 icons/                  ícones (Windows, Linux, Android, iOS)
 ```
 

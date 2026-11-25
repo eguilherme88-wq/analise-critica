@@ -2,7 +2,7 @@
    Fica restrito à pasta /analise-critica/ e só mexe nos caches com o
    prefixo "partner-acd-", para não interferir nos outros apps publicados no
    mesmo domínio (eguilherme88-wq.github.io). */
-const VERSAO = "1.0.0";
+const VERSAO = "1.1.0";
 const PREFIXO = "partner-acd-";
 const CACHE_APP = PREFIXO + "app-" + VERSAO;
 const CACHE_FONTES = PREFIXO + "fontes";
@@ -11,6 +11,10 @@ const ARQUIVOS = [
   "./",
   "index.html",
   "manifest.webmanifest",
+  "firebase-config.js",
+  "lib/firebase/firebase-app-compat.js",
+  "lib/firebase/firebase-auth-compat.js",
+  "lib/firebase/firebase-firestore-compat.js",
   "icons/icon.svg",
   "icons/icon-192.png",
   "icons/icon-512.png",
@@ -60,6 +64,16 @@ self.addEventListener("fetch", (e) => {
       fetch(req)
         .then((r) => { const copia = r.clone(); caches.open(CACHE_APP).then((c) => c.put("index.html", copia)); return r; })
         .catch(() => caches.match("index.html", { cacheName: CACHE_APP }))
+    );
+    return;
+  }
+
+  // Configuração do Firebase: rede primeiro, para valer logo após publicar.
+  if (url.pathname.endsWith("/firebase-config.js")) {
+    e.respondWith(
+      fetch(req)
+        .then((r) => { if (r && r.ok) { const copia = r.clone(); caches.open(CACHE_APP).then((c) => c.put(req, copia)); } return r; })
+        .catch(() => caches.match(req, { cacheName: CACHE_APP, ignoreSearch: true }))
     );
     return;
   }
