@@ -789,86 +789,106 @@ function statusValor(ind,v){
 const ST_LABEL={ok:"Atingido",warn:"Em alerta",bad:"Não atingido",none:"Sem dado"};
 function valorPeriodo(ind,p){const r=ind.resultados||{};return r[p];}
 
-/* ---------- Integração com o app Pesquisa de Satisfação ----------
-   O app Pesquisa publica, para cada mês, apenas números (sem nomes nem
-   comentários) no documento integracaoAnaliseCritica/{chave} do Firebase dela.
-   A chave é gerada em Pesquisa › Configurações e colada aqui. Os indicadores
-   com fonte "pesquisa" recebem os resultados automaticamente. */
-const PESQUISA={projeto:"pesquisa-satisfacao-e3aea",apiKey:"AIzaSyBhEwhG2nQWlea3mq_XpPIbOTFPuLQ0dCw",colecao:"integracaoAnaliseCritica"};
-const METRICAS_PESQ={
-  isc:{campo:"isc",nome:"Índice de satisfação do cliente",formula:"Respostas positivas (Sim ou nota 4 e 5) ÷ respostas válidas × 100 · app Pesquisa de Satisfação",meta:85,tolerancia:11.8},
-  taxa:{campo:"taxaResposta",nome:"Taxa de resposta da pesquisa de satisfação",formula:"Convites respondidos ÷ convites gerados no mês × 100 · app Pesquisa de Satisfação",meta:60,tolerancia:16.7}
+/* ---------- Integrações com outros apps (Pesquisa de Satisfação e Partner Compras) ----------
+   Cada app publica, para cada mês, apenas números (sem nomes nem comentários) no
+   documento integracaoAnaliseCritica/{chave} do próprio Firebase. A chave é gerada
+   em Configurações do app de origem e colada aqui. Os indicadores com "fonte"
+   recebem os resultados automaticamente. */
+const COMPRAS_KEYS={"partner-compras":"AIzaSyDHr9He1ZvUsb707xu_TF8_2pea8baW0PU","partner-compras-essencis":"AIzaSyCX2qlUAu33qzTxEghbYO51XeybpLj6HYU"};
+const FONTES={
+  pesquisa:{nome:"Pesquisa de Satisfação",cfg:"integracao",processo:"Comercial",padrao:"isc",entradas:["satisfacao","objetivos","monitoramento"],
+    onde:"No app <b>Pesquisa de Satisfação</b>, abra <b>Configurações › Integração com a Análise Crítica</b>, clique em <b>Gerar chave</b> e copie a chave para o campo abaixo.",
+    endereco:ch=>chaveValida(ch)?{projeto:"pesquisa-satisfacao-e3aea",apiKey:"AIzaSyBhEwhG2nQWlea3mq_XpPIbOTFPuLQ0dCw",doc:ch}:null,
+    metricas:{
+      isc:{campo:"isc",nome:"Índice de satisfação do cliente",formula:"Respostas positivas (Sim ou nota 4 e 5) ÷ respostas válidas × 100 · app Pesquisa de Satisfação",meta:85,tolerancia:11.8,sentido:"maior"},
+      taxa:{campo:"taxaResposta",nome:"Taxa de resposta da pesquisa de satisfação",formula:"Convites respondidos ÷ convites gerados no mês × 100 · app Pesquisa de Satisfação",meta:60,tolerancia:16.7,sentido:"maior"}}},
+  compras:{nome:"Partner Compras",cfg:"integracaoCompras",processo:"Compras",padrao:"reqEmerg",entradas:["processos","objetivos","monitoramento"],
+    onde:"No app <b>Partner Compras</b> (no endereço da sua empresa), abra <b>Configurações › Integração com a Análise Crítica</b>, clique em <b>Gerar chave</b> e copie a chave para o campo abaixo.",
+    endereco:ch=>{const m=/^([a-z0-9-]{4,40}):([A-Za-z0-9_-]{32,64})$/.exec(String(ch||"").trim());return m?{projeto:m[1],apiKey:COMPRAS_KEYS[m[1]]||"",doc:m[2]}:null;},
+    metricas:{
+      reqEmerg:{campo:"reqEmergPct",nome:"Requisições emergenciais",formula:"Requisições emergenciais ÷ requisições enviadas para aprovação no mês × 100 · app Partner Compras",meta:10,tolerancia:50,sentido:"menor"},
+      compraEmerg:{campo:"comprasEmergPct",nome:"Compras emergenciais",formula:"Compras (pedidos e leilões) ligadas a requisições emergenciais ÷ total de compras do mês × 100 · app Partner Compras",meta:10,tolerancia:50,sentido:"menor"}}}
 };
-let sincronizandoPesq=false, ultimaSyncPesq=0;
-function integPesq(){return S.config.integracao||{id:"integracao",chave:""};}
-function indsPesq(){return list("indicadores").filter(i=>i.fonte==="pesquisa");}
+let sincronizando=false, ultimaSync=0;
 function chaveValida(c){return /^[A-Za-z0-9_-]{32,64}$/.test(String(c||""));}
-async function lerPesquisa(chave){
-  const u=`https://firestore.googleapis.com/v1/projects/${PESQUISA.projeto}/databases/(default)/documents/${PESQUISA.colecao}/${encodeURIComponent(chave)}?key=${PESQUISA.apiKey}`;
-  let r;try{r=await fetch(u,{cache:"no-store"});}catch(e){throw new Error("rede");}
+function fonteDe(i){return i&&i.fonte&&FONTES[i.fonte]?i.fonte:null;}
+function integFonte(f){const c=FONTES[f].cfg;return S.config[c]||{id:c,chave:""};}
+function conectada(f){return !!FONTES[f].endereco(integFonte(f).chave);}
+function indsFonte(f){return list("indicadores").filter(i=>i.fonte===f);}
+function metricaDe(i){const F=FONTES[i.fonte];return F.metricas[i.metrica]||F.metricas[F.padrao];}
+function faixaTxt(m){return m.sentido==="menor"?`Meta ≤ ${m.meta}% · alerta até ${Math.round(m.meta*(1+m.tolerancia/100))}%`:`Meta ≥ ${m.meta}% · alerta a partir de ${Math.round(m.meta*(1-m.tolerancia/100))}%`;}
+async function lerFonte(f,chave){
+  const e=FONTES[f].endereco(chave);if(!e)throw new Error("chave");
+  const u=`https://firestore.googleapis.com/v1/projects/${e.projeto}/databases/(default)/documents/integracaoAnaliseCritica/${encodeURIComponent(e.doc)}${e.apiKey?"?key="+e.apiKey:""}`;
+  let r;try{r=await fetch(u,{cache:"no-store"});}catch(x){throw new Error("rede");}
   if(r.status===404)throw new Error("nao-encontrado");
   if(r.status===403)throw new Error("negado");
   if(!r.ok)throw new Error("http-"+r.status);
-  const j=await r.json(), f=j.fields||{};
+  const j=await r.json(), fl=j.fields||{};
   const num=v=>!v?null:("integerValue" in v)?+v.integerValue:("doubleValue" in v)?+v.doubleValue:null;
-  const meses={}, mm=(f.meses&&f.meses.mapValue&&f.meses.mapValue.fields)||{};
+  const meses={}, mm=(fl.meses&&fl.meses.mapValue&&fl.meses.mapValue.fields)||{};
   for(const [p,v] of Object.entries(mm)){if(!/^\d{4}-\d{2}$/.test(p))continue;const g=(v.mapValue&&v.mapValue.fields)||{};meses[p]={};for(const k in g)meses[p][k]=num(g[k]);}
-  return {meses,atualizadoEm:(f.atualizadoEm&&f.atualizadoEm.timestampValue)||null};
+  return {meses,atualizadoEm:(fl.atualizadoEm&&fl.atualizadoEm.timestampValue)||j.updateTime||null};
 }
-function erroPesqTxt(e){const m=e&&e.message;return m==="nao-encontrado"?"Chave não encontrada. Confira a chave em Pesquisa de Satisfação › Configurações e se o app Pesquisa já publicou os resultados.":m==="negado"?"A Pesquisa de Satisfação recusou o acesso. Publique as regras atualizadas do Firestore da Pesquisa.":m==="rede"?"Sem conexão com a Pesquisa de Satisfação. Verifique a internet.":"Não foi possível ler a Pesquisa de Satisfação ("+(m||"erro")+").";}
-function aplicarPesquisa(ind,dados){
-  const campo=(METRICAS_PESQ[ind.metrica]||METRICAS_PESQ.isc).campo;
+function erroTxt(f,e){const n=FONTES[f].nome,m=e&&e.message;return m==="chave"?`Cole a chave completa gerada no app ${n}.`:m==="nao-encontrado"?`Chave não encontrada. Confira a chave em ${n} › Configurações e se o app já publicou os resultados.`:m==="negado"?`O app ${n} recusou o acesso. Publique as regras atualizadas do Firestore do ${n}.`:m==="rede"?`Sem conexão com o app ${n}. Verifique a internet.`:`Não foi possível ler o app ${n} (${m||"erro"}).`;}
+function aplicarFonte(ind,dados){
+  const campo=metricaDe(ind).campo;
   const res={...(ind.resultados||{})};let mud=false;
   for(const [p,x] of Object.entries(dados.meses)){const v=x[campo];if(v==null||isNaN(v))continue;if(res[p]!==v){res[p]=v;mud=true;}}
   return mud?res:null;
 }
-async function sincronizarPesquisa(manual){
-  const integ=integPesq(), inds=indsPesq();
-  if(!chaveValida(integ.chave)||!inds.length){if(manual)toast("Integre a Pesquisa de Satisfação em Indicadores para sincronizar.");return;}
-  if(sincronizandoPesq)return; sincronizandoPesq=true; ultimaSyncPesq=Date.now();
+async function sincronizarIntegracoes(manual){
+  const fs=Object.keys(FONTES).filter(f=>conectada(f)&&indsFonte(f).length);
+  if(!fs.length){if(manual)toast("Integre a Pesquisa de Satisfação ou o Partner Compras em Indicadores para sincronizar.");return;}
+  if(sincronizando)return; sincronizando=true; ultimaSync=Date.now(); UI.integ=UI.integ||{};
+  let n=0;const erros=[];
   try{
-    const d=await lerPesquisa(integ.chave); let n=0;
-    for(const i of inds){const atual=S.indicadores[i.id];if(!atual)continue;const res=aplicarPesquisa(atual,d);if(res){await put("indicadores",{...atual,resultados:res});n++;}}
-    UI.pesq={ok:true,em:new Date().toISOString(),publicadoEm:d.atualizadoEm};
-    if(manual)toast(n?"Resultados da Pesquisa de Satisfação atualizados":"Os indicadores já estão com os resultados mais recentes da pesquisa");
-  }catch(e){console.warn(e);UI.pesq={ok:false,erro:erroPesqTxt(e)};if(manual)toast(UI.pesq.erro);}
-  finally{sincronizandoPesq=false;scheduleRender();}
+    for(const f of fs){
+      try{const d=await lerFonte(f,integFonte(f).chave);
+        for(const i of indsFonte(f)){const atual=S.indicadores[i.id];if(!atual)continue;const res=aplicarFonte(atual,d);if(res){await put("indicadores",{...atual,resultados:res});n++;}}
+        UI.integ[f]={ok:true,em:new Date().toISOString(),publicadoEm:d.atualizadoEm};
+      }catch(e){console.warn(f,e);UI.integ[f]={ok:false,erro:erroTxt(f,e)};erros.push(UI.integ[f].erro);}
+    }
+    if(manual)toast(erros.length?erros[0]:n?"Resultados das integrações atualizados":"Os indicadores já estão com os resultados mais recentes");
+  }finally{sincronizando=false;scheduleRender();}
 }
-function podeSyncPesq(){return pronto&&!!eu()&&indsPesq().length&&chaveValida(integPesq().chave);}
-setInterval(()=>{if(podeSyncPesq()&&document.visibilityState==="visible")sincronizarPesquisa();},5*60*1000);
-document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"&&podeSyncPesq()&&Date.now()-ultimaSyncPesq>60000)sincronizarPesquisa();});
-function infoPesq(){const p=UI.pesq;if(!p)return "Sincronização automática com a Pesquisa de Satisfação";return p.ok?`Sincronizado às ${new Date(p.em).toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"})}${p.publicadoEm?` · dados da pesquisa de ${fmtDataHora(p.publicadoEm)}`:""}`:p.erro;}
-function btnLancar(i){return i.fonte==="pesquisa"?`<button class="btn sm" data-act="sync-pesq" title="${esc(infoPesq())}">${ic("download")}Sincronizar</button>`:`<button class="btn sm" data-lancar="${i.id}">${ic("table")}Lançar resultados</button>`;}
-function modalIntegrarPesquisa(){
-  const integ=integPesq(), existe=k=>indsPesq().some(i=>(i.metrica||"isc")===k);
-  openModal(`<h2>Integrar Pesquisa de Satisfação</h2>${dlFunc()}
-  <p class="muted small" style="margin-top:-8px">Os resultados do app Pesquisa de Satisfação entram sozinhos nos indicadores, mês a mês, e alimentam o semáforo, os gráficos e a entrada 9.3.2 c1 da reunião.</p>
-  <div class="note">No app Pesquisa de Satisfação, abra <b>Configurações › Integração com a Análise Crítica</b>, clique em <b>Gerar chave</b> e copie a chave para o campo abaixo.</div>
-  <label class="f full">Chave de integração<input type="text" name="chave" value="${esc(integ.chave||"")}" placeholder="Cole aqui a chave gerada na Pesquisa de Satisfação" autocomplete="off" spellcheck="false" style="font-family:monospace"></label>
+function podeSync(){return pronto&&!!eu()&&Object.keys(FONTES).some(f=>conectada(f)&&indsFonte(f).length);}
+setInterval(()=>{if(podeSync()&&document.visibilityState==="visible")sincronizarIntegracoes();},5*60*1000);
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"&&podeSync()&&Date.now()-ultimaSync>60000)sincronizarIntegracoes();});
+function infoFonte(f){const p=(UI.integ||{})[f];if(!p)return "Sincronização automática com o app "+FONTES[f].nome;return p.ok?`Sincronizado com ${FONTES[f].nome} às ${new Date(p.em).toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"})}${p.publicadoEm?` · dados de ${fmtDataHora(p.publicadoEm)}`:""}`:p.erro;}
+function btnLancar(i){const f=fonteDe(i);return f?`<button class="btn sm" data-act="sync-integ" title="${esc(infoFonte(f))}">${ic("download")}Sincronizar</button>`:`<button class="btn sm" data-lancar="${i.id}">${ic("table")}Lançar resultados</button>`;}
+function btnsIntegrar(){return Object.entries(FONTES).filter(([f])=>!indsFonte(f).length).map(([f,F])=>`<button class="btn" data-act="integrar" data-fonte="${f}">${ic(f==="compras"?"box":"smile")}Integrar ${f==="compras"?"Compras":esc(F.nome)}</button>`).join(" ");}
+function opcoesOrigem(i){return `<option value="">Lançamento manual</option>`+Object.entries(FONTES).map(([f,F])=>Object.entries(F.metricas).map(([k,m])=>`<option value="${f}:${k}" ${i.fonte===f&&(i.metrica||F.padrao)===k?"selected":""}>${esc(F.nome)} · ${esc(m.nome.toLowerCase())}</option>`).join("")).join("");}
+function modalIntegrar(f){
+  const F=FONTES[f], integ=integFonte(f), existe=k=>indsFonte(f).some(i=>(i.metrica||F.padrao)===k);
+  openModal(`<h2>Integrar ${esc(F.nome)}</h2>${dlFunc()}
+  <p class="muted small" style="margin-top:-8px">Os resultados do app ${esc(F.nome)} entram sozinhos nos indicadores, mês a mês, e alimentam o semáforo, os gráficos e as entradas da reunião de análise crítica.</p>
+  <div class="note">${F.onde}</div>
+  <label class="f full">Chave de integração<input type="text" name="chave" value="${esc(integ.chave||"")}" placeholder="Cole aqui a chave gerada no app ${esc(F.nome)}" autocomplete="off" spellcheck="false" style="font-family:monospace"></label>
   <div class="grid2" style="margin-top:14px">
-    <label class="f">Processo<input type="text" name="processo" value="Comercial"></label>
+    <label class="f">Processo<input type="text" name="processo" value="${esc(F.processo)}"></label>
     <label class="f">Responsável<input type="text" name="responsavel" list="dl-func" placeholder="Selecione ou digite"></label>
   </div>
   <div class="f" style="margin-top:16px">Indicadores<div class="checks tight" style="margin-top:6px">
-    ${Object.entries(METRICAS_PESQ).map(([k,m])=>`<label class="chk"><input type="checkbox" data-met="${k}" ${existe(k)?"disabled":"checked"}><span><b>${esc(m.nome)}</b><br><span class="small muted">${existe(k)?"Já cadastrado":`Meta ≥ ${m.meta}% · alerta a partir de ${Math.round(m.meta*(1-m.tolerancia/100))}%`}</span></span></label>`).join("")}
+    ${Object.entries(F.metricas).map(([k,m])=>`<label class="chk"><input type="checkbox" data-met="${k}" ${existe(k)?"disabled":"checked"}><span><b>${esc(m.nome)}</b><br><span class="small muted">${existe(k)?"Já cadastrado":faixaTxt(m)}</span></span></label>`).join("")}
   </div></div>
   <div class="actions"><button class="btn" data-m="close">Cancelar</button><button class="btn pri" data-m="save">Conectar e importar</button></div>`,
   async(act,root)=>{
     if(act!=="save")return;
     const d=formData(root), chave=d.chave.trim();
-    if(!chaveValida(chave)){toast("Cole a chave completa gerada na Pesquisa de Satisfação.");return;}
+    if(!F.endereco(chave)){toast(erroTxt(f,{message:"chave"}));return;}
     const btn=root.querySelector('[data-m="save"]');btn.disabled=true;btn.textContent="Conectando…";
-    let dados;try{dados=await lerPesquisa(chave);}catch(e){toast(erroPesqTxt(e));btn.disabled=false;btn.textContent="Conectar e importar";return;}
-    await put("config",{...integPesq(),id:"integracao",chave,conectadoEm:new Date().toISOString()});
+    let dados;try{dados=await lerFonte(f,chave);}catch(e){toast(erroTxt(f,e));btn.disabled=false;btn.textContent="Conectar e importar";return;}
+    await put("config",{...integFonte(f),id:F.cfg,chave,conectadoEm:new Date().toISOString()});
     const novos=[...root.querySelectorAll("[data-met]")].filter(x=>x.checked&&!x.disabled).map(x=>x.dataset.met);
-    for(const k of novos){const m=METRICAS_PESQ[k];
-      const ind={id:uid(),nome:m.nome,processo:d.processo.trim()||"Comercial",responsavel:d.responsavel.trim(),unidade:"%",meta:m.meta,sentido:"maior",tolerancia:m.tolerancia,frequencia:"Mensal",formula:m.formula,fonte:"pesquisa",metrica:k,entradas:["satisfacao","objetivos","monitoramento"],resultados:{},criadoEm:new Date().toISOString()};
-      ind.resultados=aplicarPesquisa(ind,dados)||{};
+    for(const k of novos){const m=F.metricas[k];
+      const ind={id:uid(),nome:m.nome,processo:d.processo.trim()||F.processo,responsavel:d.responsavel.trim(),unidade:"%",meta:m.meta,sentido:m.sentido,tolerancia:m.tolerancia,frequencia:"Mensal",formula:m.formula,fonte:f,metrica:k,entradas:F.entradas.slice(),resultados:{},criadoEm:new Date().toISOString()};
+      ind.resultados=aplicarFonte(ind,dados)||{};
       await put("indicadores",ind);}
-    UI.pesq={ok:true,em:new Date().toISOString(),publicadoEm:dados.atualizadoEm};
-    closeModal(); await sincronizarPesquisa();
+    UI.integ=UI.integ||{};UI.integ[f]={ok:true,em:new Date().toISOString(),publicadoEm:dados.atualizadoEm};
+    closeModal(); await sincronizarIntegracoes();
     const meses=Object.keys(dados.meses).length;
-    toast(novos.length?`Pesquisa de Satisfação integrada · ${meses} ${meses===1?"mês importado":"meses importados"}`:"Chave da Pesquisa de Satisfação atualizada");
+    toast(novos.length?`${F.nome} integrado · ${meses} ${meses===1?"mês importado":"meses importados"}`:`Chave do ${F.nome} atualizada`);
   });
 }
 function acaoAtrasada(a){return (a.status==="aberta"||a.status==="andamento")&&a.quando&&a.quando<hoje();}
@@ -1287,8 +1307,8 @@ function viewsPermitidas(){return {painel:pode("painel"),indicadores:pode("indic
 function permGuard(root){
   if(!root)return;
   const rm=(sel,ok)=>{if(!ok)root.querySelectorAll(sel).forEach(el=>el.remove());};
-  rm('[data-act="novo-ind"],[data-edit-ind],[data-act="integrar-pesq"]',pode("indicadores",2));
-  rm('[data-lancar],[data-m="lancar"],[data-act="sync-pesq"]',pode("resultados",2));
+  rm('[data-act="novo-ind"],[data-edit-ind],[data-act="integrar"]',pode("indicadores",2));
+  rm('[data-lancar],[data-m="lancar"],[data-act="sync-integ"]',pode("resultados",2));
   rm('[data-act="nova-reuniao"],[data-act="toggle-status"],[data-act="del-reuniao"],[data-cal-criar],[data-cal-reag],[data-act="cal-config"],[data-del-reuniao],[data-concluir],[data-cal-realizada]',pode("reunioes",2));
   rm('[data-open-reuniao]:not(tr)',pode("reunioes"));
   if(!pode("reunioes"))root.querySelectorAll("tr[data-open-reuniao]").forEach(el=>{el.removeAttribute("data-open-reuniao");el.classList.remove("click");});
@@ -1519,7 +1539,7 @@ function render(){
   const a=document.activeElement; const fid=a&&a.id&&a.closest&&a.closest("#main")?a.id:null;
   let sel=null; try{if(fid&&a.selectionStart!=null)sel=[a.selectionStart,a.selectionEnd];}catch(e){}
   if(!gate())return;
-  if(!UI.pesqIni&&podeSyncPesq()){UI.pesqIni=true;setTimeout(()=>sincronizarPesquisa(),300);}
+  if(!UI.integIni&&podeSync()){UI.integIni=true;setTimeout(()=>sincronizarIntegracoes(),300);}
   const perm=viewsPermitidas(); if(!perm[UI.view])UI.view=["painel","indicadores","reunioes","acoes","funcionarios"].find(k=>perm[k])||"assinaturas";
   renderNav();
   const m=document.getElementById("main");
@@ -1536,7 +1556,7 @@ function render(){
 }
 
 /* ---------- Painel ---------- */
-function vazioInd(){return `<div class="empty"><h3>Nenhum indicador cadastrado</h3><p>Cadastre os indicadores do sistema de gestão para ver o semáforo e os gráficos.</p><button class="btn pri" data-act="novo-ind">${ic("plus")}Cadastrar indicador</button> <button class="btn" data-act="integrar-pesq">${ic("smile")}Integrar Pesquisa de Satisfação</button> <button class="btn" data-act="exemplo">${ic("table")}Carregar exemplo</button></div>`;}
+function vazioInd(){return `<div class="empty"><h3>Nenhum indicador cadastrado</h3><p>Cadastre os indicadores do sistema de gestão para ver o semáforo e os gráficos.</p><button class="btn pri" data-act="novo-ind">${ic("plus")}Cadastrar indicador</button> ${btnsIntegrar()} <button class="btn" data-act="exemplo">${ic("table")}Carregar exemplo</button></div>`;}
 function semFiltro(){return `<div class="empty"><h3>Nenhum indicador corresponde aos filtros</h3><button class="btn" data-act="limpar-filtros">Limpar filtros</button></div>`;}
 function heatmap(periodo,inds,n=12){
   if(!indsV().length)return vazioInd();
@@ -1573,7 +1593,7 @@ function viewPainel(){
 /* ---------- Indicadores ---------- */
 function cardIndicador(i,periodo,extra){
   const v=valorPeriodo(i,periodo); const st=statusValor(i,v);
-  return `<div class="ind-card"><div class="ind-top"><div class="ind-name">${picto(i,st)}<div><h3>${esc(i.nome)}</h3><span class="small muted">${esc(i.processo||"—")} · ${esc(i.responsavel||"sem responsável")} · meta ${esc(metaTxt(i))}${i.fonte==="pesquisa"?" · automático (Pesquisa de Satisfação)":""}</span></div></div>
+  return `<div class="ind-card"><div class="ind-top"><div class="ind-name">${picto(i,st)}<div><h3>${esc(i.nome)}</h3><span class="small muted">${esc(i.processo||"—")} · ${esc(i.responsavel||"sem responsável")} · meta ${esc(metaTxt(i))}${fonteDe(i)?` · automático (${esc(FONTES[i.fonte].nome)})`:""}</span></div></div>
   <div class="ind-val"><b>${fmtNum(v)}</b> <span class="small muted">${esc(i.unidade||"")}</span><br>${pill(st)}</div></div>
   <div class="chart-zoom" data-zoom="${i.id}" data-per="${periodo}" role="button" tabindex="0" aria-label="Ampliar gráfico de ${esc(i.nome)}">${isMobile()?chartSVG(i,ultimosMeses(periodo,6),null,periodo,{W:360,H:200,F:1}):chartSVG(i,ultimosMeses(periodo,12),null,periodo)}<span class="zoom-hint">${ic("zoom")}Ampliar</span></div>${extra||""}</div>`;
 }
@@ -1588,7 +1608,7 @@ function viewIndicadores(){
     f.map(i=>{const v=valorPeriodo(i,UI.periodo);const st=statusValor(i,v);
       return `<tr><td><div class="nm" data-zoom="${i.id}" data-per="${UI.periodo}" role="button" tabindex="0" title="Ver gráfico ampliado">${picto(i,st)}<div><b>${esc(i.nome)}</b><div class="small muted">${esc(i.frequencia||"Mensal")}</div></div></div></td><td>${esc(i.processo||"—")}</td><td>${esc(i.responsavel||"—")}</td><td style="white-space:nowrap">${esc(metaTxt(i))}</td><td>${fmtNum(v)}</td><td>${pill(st)}</td><td style="white-space:nowrap">${btnLancar(i)} <button class="btn sm ghost" data-edit-ind="${i.id}">${ic("edit")}Editar</button></td></tr>`;}).join("")+`</tbody></table></div>`;
   return `<div class="head"><div><h1>Indicadores</h1><p>Gráficos com o mesmo critério do semáforo: meta, faixa de tolerância e resultado mês a mês.</p></div>
-  <div class="row"><div class="seg" role="group" aria-label="Modo de exibição"><button class="${modo==="graficos"?"on":""}" data-modo="graficos">${IC_BAR}Gráficos</button><button class="${modo==="tabela"?"on":""}" data-modo="tabela">${ic("table")}Tabela</button></div><button class="btn" data-act="relatorio">${ic("file")}Relatório</button>${indsPesq().length?"":`<button class="btn" data-act="integrar-pesq">${ic("smile")}Integrar Pesquisa de Satisfação</button>`}<button class="btn pri" data-act="novo-ind">${ic("plus")}Novo indicador</button></div></div>
+  <div class="row"><div class="seg" role="group" aria-label="Modo de exibição"><button class="${modo==="graficos"?"on":""}" data-modo="graficos">${IC_BAR}Gráficos</button><button class="${modo==="tabela"?"on":""}" data-modo="tabela">${ic("table")}Tabela</button></div><button class="btn" data-act="relatorio">${ic("file")}Relatório</button>${btnsIntegrar()}<button class="btn pri" data-act="novo-ind">${ic("plus")}Novo indicador</button></div></div>
   ${filtroBar()}${body}`;
 }
 function dlFunc(){return `<datalist id="dl-func">${funcs(true).map(f=>`<option value="${esc(f.nome)}">${esc([f.cargo,f.setor].filter(Boolean).join(" · "))}</option>`).join("")}</datalist>`;}
@@ -1606,7 +1626,7 @@ function modalIndicador(id){
     <label class="f">Unidade<input type="text" name="unidade" value="${esc(i.unidade)}"></label>
     <label class="f">Quanto melhor<select name="sentido"><option value="maior" ${i.sentido==="maior"?"selected":""}>Maior é melhor</option><option value="menor" ${i.sentido==="menor"?"selected":""}>Menor é melhor</option></select></label>
     <label class="f">Tolerância para alerta (%)<input type="number" step="any" name="tolerancia" value="${esc(i.tolerancia)}"></label>
-    <label class="f">Origem dos resultados<select name="origem"><option value="">Lançamento manual</option><option value="isc" ${i.fonte==="pesquisa"&&(i.metrica||"isc")==="isc"?"selected":""}>Pesquisa de Satisfação · índice de satisfação</option><option value="taxa" ${i.fonte==="pesquisa"&&i.metrica==="taxa"?"selected":""}>Pesquisa de Satisfação · taxa de resposta</option></select></label>
+    <label class="f">Origem dos resultados<select name="origem">${opcoesOrigem(i)}</select></label>
     <label class="f">Frequência<select name="frequencia">${["Mensal","Bimestral","Trimestral","Semestral","Anual"].map(x=>`<option ${x===i.frequencia?"selected":""}>${x}</option>`).join("")}</select></label>
   </div>
   <div class="f" style="margin-top:16px">Entradas da análise crítica (ISO 9001 9.3.2) atendidas por este indicador<div class="checks tight" style="margin-top:6px">${ENTRADAS.filter(([k])=>k!=="acoesAnteriores").map(([k])=>`<label class="chk"><input type="checkbox" data-ient="${k}" ${entradasDoInd(i).includes(k)?"checked":""}><span><b>${ENT_CURTO[k]}</b></span></label>`).join("")}</div></div>
@@ -1618,16 +1638,17 @@ function modalIndicador(id){
     const d=formData(root);
     if(!d.nome.trim()||d.meta===""){toast("Informe o nome e a meta do indicador.");return;}
     const origem=d.origem;delete d.origem;
-    if(origem&&!chaveValida(integPesq().chave)){toast("Primeiro integre a Pesquisa de Satisfação (botão em Indicadores) para usar esta origem.");return;}
-    const obj={...i,...d,fonte:origem?"pesquisa":"",metrica:origem||"",meta:+d.meta,tolerancia:+d.tolerancia||0,id:id||uid(),entradas:[...root.querySelectorAll("[data-ient]")].filter(x=>x.checked).map(x=>x.dataset.ient)};
+    const [oF,oM]=origem?origem.split(":"):["",""];
+    if(oF&&!conectada(oF)){toast(`Primeiro integre o app ${FONTES[oF].nome} (botão em Indicadores) para usar esta origem.`);return;}
+    const obj={...i,...d,fonte:oF,metrica:oM,meta:+d.meta,tolerancia:+d.tolerancia||0,id:id||uid(),entradas:[...root.querySelectorAll("[data-ient]")].filter(x=>x.checked).map(x=>x.dataset.ient)};
     if(!id)obj.criadoEm=new Date().toISOString();
     await put("indicadores",obj); closeModal(); toast("Indicador salvo");
-    if(obj.fonte==="pesquisa")sincronizarPesquisa();
+    if(obj.fonte)sincronizarIntegracoes();
   });
 }
 function modalLancar(id){
   const i=S.indicadores[id];
-  if(i&&i.fonte==="pesquisa"){openModal(`<h2>${esc(i.nome)}</h2><div class="note">Os resultados deste indicador vêm automaticamente do app Pesquisa de Satisfação. Para mudar, ajuste as respostas na pesquisa ou troque a origem em Editar.</div><p class="small muted">${esc(infoPesq())}</p><div class="actions"><button class="btn" data-m="close">Fechar</button><button class="btn pri" data-m="sync">Sincronizar agora</button></div>`,async act=>{if(act==="sync"){closeModal();await sincronizarPesquisa(true);}});return;} const ano=UI.periodo.slice(0,4);
+  if(fonteDe(i)){const nm=esc(FONTES[i.fonte].nome);openModal(`<h2>${esc(i.nome)}</h2><div class="note">Os resultados deste indicador vêm automaticamente do app ${nm}. Para mudar, ajuste os registros no app ${nm} ou troque a origem em Editar.</div><p class="small muted">${esc(infoFonte(i.fonte))}</p><div class="actions"><button class="btn" data-m="close">Fechar</button><button class="btn pri" data-m="sync">Sincronizar agora</button></div>`,async act=>{if(act==="sync"){closeModal();await sincronizarIntegracoes(true);}});return;} const ano=UI.periodo.slice(0,4);
   const vals={...(i.resultados||{})}; const orig={...(i.resultados||{})}; const trava=nivelMod("resultados")<3;
   const bloq=p=>trava&&orig[p]!=null&&orig[p]!=="";
   const build=(y)=>Array.from({length:12},(_,k)=>{const p=`${y}-${String(k+1).padStart(2,"0")}`;const v=vals[p];
@@ -2323,8 +2344,8 @@ document.getElementById("main").addEventListener("click",async e=>{
   const d=t.dataset;
   if(d.act==="novo-ind")modalIndicador();
   else if(d.act==="exemplo")carregarExemplo();
-  else if(d.act==="integrar-pesq")modalIntegrarPesquisa();
-  else if(d.act==="sync-pesq")sincronizarPesquisa(true);
+  else if(d.act==="integrar")modalIntegrar(d.fonte||"pesquisa");
+  else if(d.act==="sync-integ")sincronizarIntegracoes(true);
   else if(d.act==="nova-reuniao")novaReuniao();
   else if(d.act==="nova-acao")modalAcao();
   else if(d.act==="novo-func")modalFunc();

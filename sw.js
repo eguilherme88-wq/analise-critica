@@ -2,7 +2,7 @@
    Fica restrito à pasta /analise-critica/ e só mexe nos caches com o
    prefixo "partner-acd-", para não interferir nos outros apps publicados no
    mesmo domínio (eguilherme88-wq.github.io). */
-const VERSAO = "1.2.0";
+const VERSAO = "1.3.0";
 const PREFIXO = "partner-acd-";
 const CACHE_APP = PREFIXO + "app-" + VERSAO;
 const CACHE_FONTES = PREFIXO + "fontes";
