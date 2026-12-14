@@ -5,10 +5,10 @@
    Estes valores não são secretos: a proteção dos dados está nas regras
    do Firestore (arquivo firestore.rules). */
 window.PARTNER_FIREBASE = {
-  apiKey: "",
-  authDomain: "",
-  projectId: "",
-  storageBucket: "",
-  messagingSenderId: "",
-  appId: ""
+  apiKey: "AIzaSyDgg8f3iakyxGg0T5Q7xxtbABs-PLZXml8",
+  authDomain: "partner-analise-critica.firebaseapp.com",
+  projectId: "partner-analise-critica",
+  storageBucket: "partner-analise-critica.firebasestorage.app",
+  messagingSenderId: "156321074075",
+  appId: "1:156321074075:web:231bd88445ba20df236f3e"
 };
