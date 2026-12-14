@@ -804,7 +804,7 @@ const FONTES={
       taxa:{campo:"taxaResposta",nome:"Taxa de resposta da pesquisa de satisfação",formula:"Convites respondidos ÷ convites gerados no mês × 100 · app Pesquisa de Satisfação",meta:60,tolerancia:16.7,sentido:"maior"}}},
   compras:{nome:"Partner Compras",rotulo:"Compras",icone:"box",cfg:"integracaoCompras",processo:"Compras",padrao:"reqEmerg",entradas:["processos","objetivos","monitoramento"],
     onde:"No app <b>Partner Compras</b> (no endereço da sua empresa), abra <b>Configurações › Integração com a Análise Crítica</b>, clique em <b>Gerar chave</b> e copie a chave para o campo abaixo.",
-    endereco:ch=>{const m=/^([a-z0-9-]{4,40}):([A-Za-z0-9_-]{32,64})$/.exec(String(ch||"").trim());return m&&m[1]!=="modulo-sst"?{projeto:m[1],apiKey:COMPRAS_KEYS[m[1]]||"",doc:m[2]}:null;},
+    endereco:ch=>{const m=/^([a-z0-9-]{4,40}):([A-Za-z0-9_-]{32,64})$/.exec(String(ch||"").trim());return m&&!["modulo-sst","auditorias-internas-sgi"].includes(m[1])?{projeto:m[1],apiKey:COMPRAS_KEYS[m[1]]||"",doc:m[2]}:null;},
     metricas:{
       reqEmerg:{campo:"reqEmergPct",nome:"Requisições emergenciais",formula:"Requisições emergenciais ÷ requisições enviadas para aprovação no mês × 100 · app Partner Compras",meta:10,tolerancia:50,sentido:"menor"},
       compraEmerg:{campo:"comprasEmergPct",nome:"Compras emergenciais",formula:"Compras (pedidos e leilões) ligadas a requisições emergenciais ÷ total de compras do mês × 100 · app Partner Compras",meta:10,tolerancia:50,sentido:"menor"}}},
@@ -813,7 +813,13 @@ const FONTES={
     endereco:ch=>{const m=/^modulo-sst:([A-Za-z0-9_-]{32,64})$/.exec(String(ch||"").trim());return m?{projeto:"modulo-sst",apiKey:"AIzaSyCNBULMuGq6-QjnhKmyzeBRvKy1euFcmTQ",doc:m[1]}:null;},
     metricas:{
       cumprAcum:{campo:"cumprimentoAcum",nome:"Cumprimento do plano anual de treinamento",formula:"Treinamentos realizados ÷ previstos de janeiro até o mês (cancelados contam como não realizados) × 100 · Sistema SST",meta:90,tolerancia:11.2,sentido:"maior"},
-      cumprMes:{campo:"cumprimentoMes",nome:"Treinamentos realizados no mês (plano anual)",formula:"Treinamentos realizados ÷ previstos no mês (cancelados contam como não realizados) × 100 · Sistema SST",meta:90,tolerancia:11.2,sentido:"maior"}}}
+      cumprMes:{campo:"cumprimentoMes",nome:"Treinamentos realizados no mês (plano anual)",formula:"Treinamentos realizados ÷ previstos no mês (cancelados contam como não realizados) × 100 · Sistema SST",meta:90,tolerancia:11.2,sentido:"maior"}}},
+  auditorias:{nome:"Auditorias internas SGI",rotulo:"Auditorias",icone:"check",cfg:"integracaoAuditorias",processo:"Sistema de gestão",padrao:"conformidade",entradas:["auditorias","objetivos","monitoramento"],
+    onde:"No app <b>Auditorias internas SGI</b>, abra <b>Configurações › Integração com a Análise Crítica</b> (Administrador ou Master), clique em <b>Gerar chave</b> e copie a chave para o campo abaixo.",
+    endereco:ch=>{const m=/^auditorias-internas-sgi:([A-Za-z0-9_-]{32,64})$/.exec(String(ch||"").trim());return m?{projeto:"auditorias-internas-sgi",apiKey:"AIzaSyApjXt_ALG79pmRM8nQ780cRNubP_TVE3g",doc:m[1]}:null;},
+    metricas:{
+      conformidade:{campo:"conformidade",nome:"Índice de conformidade das auditorias internas",formula:"Conformidades ÷ (conformidades + não conformidades + observações) das auditorias iniciadas no mês × 100 · app Auditorias internas SGI",meta:90,tolerancia:16.7,sentido:"maior"},
+      cumprAcum:{campo:"cumprimentoAcum",nome:"Cumprimento do programa de auditorias internas",formula:"Auditorias concluídas ÷ previstas de janeiro até o mês (canceladas contam como não realizadas) × 100 · app Auditorias internas SGI",meta:100,tolerancia:10,sentido:"maior"}}}
 };
 let sincronizando=false, ultimaSync=0;
 function chaveValida(c){return /^[A-Za-z0-9_-]{32,64}$/.test(String(c||""));}
@@ -845,7 +851,7 @@ function aplicarFonte(ind,dados){
 }
 async function sincronizarIntegracoes(manual){
   const fs=Object.keys(FONTES).filter(f=>conectada(f)&&indsFonte(f).length);
-  if(!fs.length){if(manual)toast("Integre a Pesquisa de Satisfação, o Partner Compras ou os Treinamentos em Indicadores para sincronizar.");return;}
+  if(!fs.length){if(manual)toast("Integre algum app (Pesquisa, Compras, Treinamentos ou Auditorias) em Indicadores para sincronizar.");return;}
   if(sincronizando)return; sincronizando=true; ultimaSync=Date.now(); UI.integ=UI.integ||{};
   let n=0;const erros=[];
   try{
@@ -863,7 +869,13 @@ setInterval(()=>{if(podeSync()&&document.visibilityState==="visible")sincronizar
 document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"&&podeSync()&&Date.now()-ultimaSync>60000)sincronizarIntegracoes();});
 function infoFonte(f){const p=(UI.integ||{})[f];if(!p)return "Sincronização automática com o app "+FONTES[f].nome;return p.ok?`Sincronizado com ${FONTES[f].nome} às ${new Date(p.em).toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"})}${p.publicadoEm?` · dados de ${fmtDataHora(p.publicadoEm)}`:""}`:p.erro;}
 function btnLancar(i){const f=fonteDe(i);return f?`<button class="btn sm" data-act="sync-integ" title="${esc(infoFonte(f))}">${ic("download")}Sincronizar</button>`:`<button class="btn sm" data-lancar="${i.id}">${ic("table")}Lançar resultados</button>`;}
-function btnsIntegrar(){return Object.entries(FONTES).filter(([f])=>!indsFonte(f).length).map(([f,F])=>`<button class="btn" data-act="integrar" data-fonte="${f}">${ic(F.icone)}Integrar ${esc(F.rotulo)}</button>`).join(" ");}
+function btnsIntegrar(){return `<button class="btn" data-act="integrar-escolher">${ic("download")}Integrar app</button>`;}
+function modalEscolherIntegracao(){
+  openModal(`<h2>Integrar app</h2><p class="muted small" style="margin-top:-8px">Escolha o app que vai enviar resultados automáticos para os indicadores.</p>
+  <div style="display:flex;flex-direction:column;gap:8px">${Object.entries(FONTES).map(([f,F])=>{const n=indsFonte(f).length;return `<button type="button" class="btn" data-m="f:${f}" style="text-align:left;width:100%;height:auto;min-height:0;padding:12px 14px;display:flex;gap:12px;align-items:center;justify-content:flex-start;font-weight:400;white-space:normal">${ic(F.icone)}<span style="flex:1"><b>${esc(F.nome)}</b><br><span class="small muted">${Object.values(F.metricas).map(m=>esc(m.nome)).join(" · ")}</span></span><span class="small ${n?"":"muted"}">${n?`${n} conectado${n>1?"s":""}`:"Conectar"}</span></button>`;}).join("")}</div>
+  <div class="actions"><button class="btn" data-m="close">Fechar</button></div>`,
+  act=>{if(act&&act.startsWith("f:")){closeModal();modalIntegrar(act.slice(2));}});
+}
 function opcoesOrigem(i){return `<option value="">Lançamento manual</option>`+Object.entries(FONTES).map(([f,F])=>Object.entries(F.metricas).map(([k,m])=>`<option value="${f}:${k}" ${i.fonte===f&&(i.metrica||F.padrao)===k?"selected":""}>${esc(F.nome)} · ${esc(m.nome.toLowerCase())}</option>`).join("")).join("");}
 function modalIntegrar(f){
   const F=FONTES[f], integ=integFonte(f), existe=k=>indsFonte(f).some(i=>(i.metrica||F.padrao)===k);
@@ -1313,7 +1325,7 @@ function viewsPermitidas(){return {painel:pode("painel"),indicadores:pode("indic
 function permGuard(root){
   if(!root)return;
   const rm=(sel,ok)=>{if(!ok)root.querySelectorAll(sel).forEach(el=>el.remove());};
-  rm('[data-act="novo-ind"],[data-edit-ind],[data-act="integrar"]',pode("indicadores",2));
+  rm('[data-act="novo-ind"],[data-edit-ind],[data-act="integrar"],[data-act="integrar-escolher"]',pode("indicadores",2));
   rm('[data-lancar],[data-m="lancar"],[data-act="sync-integ"]',pode("resultados",2));
   rm('[data-act="nova-reuniao"],[data-act="toggle-status"],[data-act="del-reuniao"],[data-cal-criar],[data-cal-reag],[data-act="cal-config"],[data-del-reuniao],[data-concluir],[data-cal-realizada]',pode("reunioes",2));
   rm('[data-open-reuniao]:not(tr)',pode("reunioes"));
@@ -2351,6 +2363,7 @@ document.getElementById("main").addEventListener("click",async e=>{
   if(d.act==="novo-ind")modalIndicador();
   else if(d.act==="exemplo")carregarExemplo();
   else if(d.act==="integrar")modalIntegrar(d.fonte||"pesquisa");
+  else if(d.act==="integrar-escolher")modalEscolherIntegracao();
   else if(d.act==="sync-integ")sincronizarIntegracoes(true);
   else if(d.act==="nova-reuniao")novaReuniao();
   else if(d.act==="nova-acao")modalAcao();
